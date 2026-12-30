@@ -1,6 +1,6 @@
 # TouchDrop for the browser
 
-The iPhone side of TouchDrop as a web page: hold the tops of an iPhone and an Android phone together to share files. It needs a browser that gives pages Bluetooth, such as Bluefy on iPhone, and TouchDrop 1.1 or later on the Android phone.
+The iPhone side of TouchDrop as a web page: pick files and press Send, or touch the tops of an iPhone and an Android phone together. It needs a browser that gives pages Bluetooth, such as Bluefy on iPhone, and TouchDrop 1.5 or later on the Android phone.
 
 Live at https://plumewoven.github.io/touchdrop-web/
 

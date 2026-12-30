@@ -61,7 +61,7 @@ function heard(m) {
       if (s.phase === 'ready') s.theirs = s.latest
       break
     case 'level': if (s.phase === 'ready') level = Math.min(1, Math.max(0, m.level / 100)); break
-    case 'touch': if (s.phase === 'ready') touched(m.from); break
+    case 'touch': if (s.phase === 'ready' && m.from !== 'none') touched(m.from, m.press); break
     case 'thumb': if (s.phase === 'offered' && s.theirs) picture(m.image); break
     case 'accept': if (s.phase === 'asking') move(); break
     case 'answer': transfer?.answer(m.sdp).catch(e => fail(`The transfer stopped: ${e.message}`)); break
@@ -82,9 +82,9 @@ async function picture(image) {
   if (probe.width <= 512 && probe.height <= 512 && s.phase === 'offered') { s.theirs = { ...s.theirs, picture: url }; show() }
 }
 
-function touched(from) {
-  s.hint = null; level = 1
-  liquid.touch()
+function touched(from, press) {
+  s.hint = null
+  if (!press) { level = 1; liquid.touch() }
   if (from === 'ios' && s.mine) {
     s.sending = true; s.phase = 'asking'
     if (s.mine.thumb) link.send('thumb', { image: s.mine.thumb })
@@ -93,7 +93,7 @@ function touched(from) {
     s.sending = false; s.phase = 'offered'
     fly([{ translate: '0 -85vh', scale: '.5 1.65' }, { translate: '0 14px', scale: '1.03 .97', offset: .72 }, { translate: '0 0', scale: '1 1' }], 560, 'cubic-bezier(.2,.8,.3,1)')
   } else s.hint = {
-    both: 'Both phones have something ready. Clear one of them, then touch again',
+    both: 'Both phones have something ready. Press Send on one of them',
     nowifi: 'Both phones need to be on the same Wi-Fi',
   }[from] ?? 'Pick something to share on either phone first'
 }
@@ -192,7 +192,7 @@ async function feelKnocks() {
     if (a?.x == null) return
     const now = Math.hypot(a.x, a.y, a.z), jump = Math.abs(now - last), first = !last
     last = now
-    if (!first && jump > 2.5 && Date.now() - told > 400 && s.phase === 'ready') { told = Date.now(); link.send('bump') }
+    if (!first && jump > 2.5 && Date.now() - told > 400 && s.phase === 'ready' && !s.mine !== !s.theirs) { told = Date.now(); link.send('bump') }
   })
 }
 
@@ -213,10 +213,10 @@ function words() {
   if (s.problem) return ['Not connected', s.problem]
   if (s.link === 'off') return ['Find the Android phone', 'Keep it close with Bluetooth on, then connect here']
   if (s.hint) return ['Not yet', s.hint]
-  if (level > .35) return ['Almost there', 'Bring the tops of the phones together']
-  return s.mine ? ['Touch to send', `Hold the top of this iPhone against the top of ${peer}`]
-    : s.theirs ? [`${peer} has ${count(s.theirs)}`, `Hold the tops of the phones together to get ${s.theirs.files === 1 ? 'it' : 'them'}`]
-    : ['Ready to receive', `Hold the top of this iPhone against the top of ${peer}. Or pick something here to send`]
+  if (level > .6) return ['Almost there', 'Touch the tops of the phones together']
+  return s.mine ? ['Ready to send', 'Press Send, or touch the tops of the phones together']
+    : s.theirs ? [`${peer} has ${count(s.theirs)}`, 'Press Send there, or touch the tops of the phones together']
+    : ['Ready to receive', `Pick something here to send, or send from ${peer}`]
 }
 
 function buttons() {
@@ -227,7 +227,7 @@ function buttons() {
     case 'failed': return [['OK', reset, true]]
   }
   if (!navigator.bluetooth) return [['Get Bluefy', () => { location.href = 'https://apps.apple.com/app/id1492822055' }, true]]
-  return s.link === 'off' ? [['Connect', connect, true]] : []
+  return s.link === 'off' ? [['Connect', connect, true]] : s.link === 'on' && s.mine ? [['Send', () => link.send('tap'), true]] : []
 }
 
 function fill(row, list) {
@@ -255,7 +255,6 @@ function show() {
   put('title', title); put('more', more ?? '')
   fill($('buttons'), buttons())
   $('gear').hidden = !ready; $('tabs').hidden = !ready || !navigator.bluetooth
-  $('pill').hidden = !ready || s.link !== 'on' || !(s.mine || s.theirs)
   const at = s.mine ? s.kind : 0
   ;[...$('tabs').querySelectorAll(':scope > button')].forEach((b, i) => { b.classList.toggle('on', i === at); b.ariaPressed = String(i === at) })
   settle()
@@ -289,7 +288,6 @@ const settle = glide($('tabs'))
 $('tabs').querySelectorAll(':scope > button').forEach((b, i) => {
   b.onclick = () => { if (i) $(i === 1 ? 'photos' : 'files').click(); else if (s.mine) { clear(); s.hint = null; tellAboutMe(); show() } }
 })
-$('pill').onclick = () => link.send('tap')
 $('gear').onclick = () => $('settings').showModal()
 $('settings').onclick = e => { if (e.target === e.currentTarget && e.clientY < e.currentTarget.getBoundingClientRect().top) e.currentTarget.close() }
 $('photos').onchange = e => choose(e.target)

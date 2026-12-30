@@ -91,15 +91,20 @@ try {
   await press('Connect')
   await until('the link', async () => /Ready to receive/.test(await title())); console.log('linked')
 
-  // page to Android
+  // with nothing picked, holding the phones together does nothing at all
+  const apart = () => near(-70, -80, -85, -85, -85), together = () => near(-29, -27, -26, -26, -26)
+  const quiet = async why => { await wait(700); if (!/^Ready|has 1 file/.test(await title()) || !(await run("document.getElementById('ring').hidden"))) throw new Error('reacted ' + why + ': ' + await title()) }
+  await apart(); await together(); await quiet('to a touch with nothing picked'); if (find('Not yet')) throw new Error('the phone reacted'); console.log('PASS nothing picked, nothing happens')
+
+  // page to Android, with Send
   const mine = [['Notă ă î.txt', Buffer.from('bună ziua')], ['empty.txt', Buffer.alloc(0)], ['big.bin', randomBytes(60e6)]]
   for (const [n, b] of mine) writeFileSync(join(profile, n), b)
   const picked = [...mine.map(m => join(profile, m[0]))], photo = join(profile, 'photo.jpg')
   adb('pull', '/sdcard/Pictures/photo.jpg', photo); picked.unshift(photo)
   const { root: doc } = await call('DOM.getDocument'), { nodeId } = await call('DOM.querySelector', { nodeId: doc.nodeId, selector: '#files' })
   await call('DOM.setFileInputFiles', { nodeId, files: picked }); await wait(900)
-  await near(-66, -58, -52); await wait(500); await shot('p2-near.png'); phoneShot('a2-near.png')
-  await near(-37, -34, -32); await wait(350); await shot('p3-touch.png'); await wait(1500)
+  await apart(); await near(-44, -42, -40, -40, -39, -39, -40, -40); await quiet('to lying side by side'); await shot('p2-near.png'); phoneShot('a2-near.png')
+  await press('Send'); await wait(350); await shot('p3-sent.png'); await wait(1500)
   console.log('page says:', await title()); phoneShot('a3-offered.png')
   await tap('Accept')
   let t = Date.now(), seen = false
@@ -114,7 +119,7 @@ try {
   await press('Done'); await tap('Done'); await wait(800)
   await tap('Files'); await wait(1500); await tap('photo (1).jpg'); await wait(1500)
   await until('its files', async () => /has 1 file/.test(await title())); await shot('p6-theirs.png')
-  await near(-75, -80, -85, -85); await near(-37, -34, -32, -32, -32)
+  await apart(); await together(); await wait(200); await shot('p3-touch.png')
   await until('the offer', async () => /wants to share/.test(await title())); await wait(900); await shot('p7-offered.png')
   await press('Accept')
   await until('the end', async () => (await title()) === 'Received'); await wait(700); await shot('p8-received.png'); phoneShot('a8-sent.png')
@@ -134,15 +139,14 @@ try {
   const top = () => adb('shell', 'dumpsys', 'activity', 'activities').toString().match(/topResumedActivity.*/)?.[0] ?? ''
   const notOpened = () => { if (/TouchActivity/.test(top())) throw new Error('TouchDrop opened itself') }
   const leave = async () => { adb('shell', 'input', 'keyevent', 'HOME'); await until('home', () => !/touchdrop/.test(top())); await wait(500) }
-  const apart = () => near(-70, -80, -85, -85, -85), together = () => near(-37, -34, -32, -32, -32)
   if (find('Done')) await tap('Done')
   for (const allowed of [true, false]) {
     adb('shell', 'appops', 'set', 'app.touchdrop', 'SYSTEM_ALERT_WINDOW', allowed ? 'allow' : 'deny')
     await leave()
     await call('DOM.setFileInputFiles', { nodeId: again, files: [photo] }); await wait(700)
     await apart(); const film = allowed && spawn(homedir() + '/Library/Android/sdk/platform-tools/adb', ['-s', serial, 'shell', 'screenrecord', '--time-limit', '7', '/data/local/tmp/touch.mp4']); if (film) await wait(900)
-    if (allowed) { await near(-50, -46, -44, -44); phoneShot('b0-near.png') }
-    await together(); if (allowed) phoneShot('b1-touch.png')
+    if (allowed) { await near(-50, -46, -40, -37, -35); phoneShot('b0-near.png') }
+    if (allowed) { await together(); phoneShot('b1-touch.png') } else await press('Send')
     await until('the page to ask', async () => /^Waiting/.test(await title())); await wait(1500); phoneShot(allowed ? 'b2-banner.png' : 'c1-notification.png')
     notOpened()
     // Android puts its own pop-up away after a few seconds, too soon for a slow test, so that one is answered in the shade
@@ -157,8 +161,8 @@ try {
   // sending without our screen: the widget's Files, a touch, and the banner goes by itself
   adb('shell', 'appops', 'set', 'app.touchdrop', 'SYSTEM_ALERT_WINDOW', 'allow'); await leave()
   adb('shell', 'am', 'start', '-n', 'app.touchdrop/dev.spiegl.flyingcarpet.SendActivity', '-a', 'app.touchdrop.FILES')
-  await wait(1500); await tap('photo.jpg'); await until('the banner', () => find('Touch to send')); phoneShot('d1-armed.png'); notOpened()
-  await run('delete window.__shared'); await apart(); await together()
+  await wait(1500); await tap('photo.jpg'); await until('the banner', () => find('Ready to send')); phoneShot('d1-armed.png'); notOpened()
+  await run('delete window.__shared'); await tap('Send')
   await until('the offer', async () => /wants to share/.test(await title())); await press('Accept')
   await until('the end', async () => (await title()) === 'Received'); await wait(500); phoneShot('d2-sent.png'); notOpened()
   await press('Save'); const [[, , , hash2]] = await until('saving', () => run('window.__shared'))
