@@ -39,7 +39,7 @@ const tellAboutMe = () => {
 const tellFeel = () => link.send('feel', { value: Number($('feel').value) })
 const say = e => {
   const why = String(e?.message ?? '')
-  if (why === '2' || /cancel|chosen|NotFound/i.test(`${e?.name} ${why}`)) return 'No phone was chosen. Open TouchDrop on it, then try again' // Bluefy says just "2"
+  if (why === '2' || /cancel|chosen|NotFound/i.test(`${e?.name} ${why}`)) return 'No phone was chosen. Keep it close with Bluetooth on, then try again' // Bluefy says just "2"
   return `The phones couldn't connect${why.length > 3 ? ` (${why})` : ''}. Try again`
 }
 
@@ -207,9 +207,9 @@ function words() {
   }
   if (!navigator.bluetooth) return ['Open this page in Bluefy', "Safari doesn't give web pages Bluetooth. Bluefy is a free browser that does"]
   if (s.link === 'finding') return ['Connecting', 'Choose the Android phone if a list appears. It may have no name']
-  if (s.link === 'lost') return ['Looking for the Android phone', 'Keep TouchDrop open on it']
+  if (s.link === 'lost') return ['Looking for the Android phone', 'Keep it close, with Bluetooth on']
   if (s.problem) return ['Not connected', s.problem]
-  if (s.link === 'off') return ['Find the Android phone', 'Open TouchDrop on it first, then connect here']
+  if (s.link === 'off') return ['Find the Android phone', 'Keep it close with Bluetooth on, then connect here']
   if (s.hint) return ['Not yet', s.hint]
   if (level > .35) return ['Almost there', 'Bring the tops of the phones together']
   return s.mine ? ['Touch to send', `Hold the top of this iPhone against the top of ${peer}`]

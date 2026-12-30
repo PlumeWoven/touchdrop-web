@@ -90,7 +90,7 @@ try {
   const { root: doc } = await call('DOM.getDocument'), { nodeId } = await call('DOM.querySelector', { nodeId: doc.nodeId, selector: '#files' })
   await call('DOM.setFileInputFiles', { nodeId, files: picked }); await wait(900)
   await near(-66, -58, -52); await wait(500); await shot('p2-near.png'); phoneShot('a2-near.png')
-  await near(-39, -37); await wait(350); await shot('p3-touch.png'); await wait(1500)
+  await near(-37, -34, -32); await wait(350); await shot('p3-touch.png'); await wait(1500)
   console.log('page says:', await title()); phoneShot('a3-offered.png')
   await tap('Accept')
   const next = await tap('Use this folder').catch(() => null); if (next) await tap('Allow')
@@ -106,7 +106,7 @@ try {
   await press('Done'); await tap('Done'); await wait(800)
   await tap('Files'); await wait(1500); await tap('photo (1).jpg'); await wait(1500)
   await until('its files', async () => /has 1 file/.test(await title())); await shot('p6-theirs.png')
-  await near(-75, -80, -85, -85); await near(-39, -36, -35)
+  await near(-75, -80, -85, -85); await near(-37, -34, -32, -32, -32)
   await until('the offer', async () => /wants to share/.test(await title())); await wait(900); await shot('p7-offered.png')
   await press('Accept')
   await until('the end', async () => (await title()) === 'Received'); await wait(700); await shot('p8-received.png'); phoneShot('a8-sent.png')
@@ -119,6 +119,31 @@ try {
   if (await title() !== 'Ready to receive') throw new Error('still offering what was already received')
   wire.destroy(); await until('noticing', async () => /Looking/.test(await title()))
   await until('coming back', async () => /Ready/.test(await title())); console.log('PASS reconnects')
+
+  // with TouchDrop closed on the phone: a touch opens it, and without that permission there's a notification
+  const { nodeId: again } = await call('DOM.querySelector', { nodeId: (await call('DOM.getDocument')).root.nodeId, selector: '#files' })
+  const top = () => adb('shell', 'dumpsys', 'activity', 'activities').toString().match(/topResumedActivity.*/)?.[0] ?? ''
+  const leave = async () => { adb('shell', 'input', 'keyevent', 'HOME'); await until('home', () => !/touchdrop/.test(top())); await wait(500) }
+  for (const allowed of [true, false]) {
+    adb('shell', 'appops', 'set', 'app.touchdrop', 'SYSTEM_ALERT_WINDOW', allowed ? 'allow' : 'deny')
+    if (find('Done')) await tap('Done')
+    await leave()
+    await call('DOM.setFileInputFiles', { nodeId: again, files: [photo] }); await wait(700)
+    await near(-70, -80, -85, -85, -85); await near(-37, -34, -32, -32, -32)
+    await until('the page to ask', async () => /^Waiting/.test(await title()))
+    if (allowed) {
+      await until('the screen to open', () => /TouchActivity/.test(top())); await wait(250); phoneShot('b1-opened.png')
+      await tap('Accept')
+    } else {
+      await wait(1500); if (/TouchActivity/.test(top())) throw new Error('opened without permission')
+      phoneShot('b2-notification.png'); adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await wait(1200); phoneShot('b3-shade.png')
+      await tap('Accept')
+    }
+    await until('the end', async () => (await title()) === 'Sent'); await wait(800)
+    phoneShot(allowed ? 'b1-done.png' : 'b4-after.png')
+    if (!allowed) adb('shell', 'cmd', 'statusbar', 'collapse')
+    await press('Done'); console.log('PASS closed,', allowed ? 'opens itself' : 'by notification')
+  }
   ok = true
 } catch (e) { console.log('FAIL', e.message) } finally {
   try { console.log(adb('logcat', '-d', '-s', 'WebTransfer', 'TouchLink', 'AndroidRuntime:E').toString().split('\n').slice(-14).join('\n')) } catch {}
