@@ -1,0 +1,10 @@
+# TouchDrop for the browser
+
+The iPhone side of TouchDrop as a web page: hold the tops of an iPhone and an Android phone together to share files. It needs a browser that gives pages Bluetooth, such as Bluefy on iPhone, and TouchDrop 1.1 or later on the Android phone.
+
+Live at https://plumewoven.github.io/touchdrop-web/
+
+- `core.js` key exchange and sealing, `link.js` Bluetooth, `transfer.js` files over WebRTC, `light.js` the animation, `app.js` the screen.
+- `npm test` checks the encryption against the phones' test vector. `test/e2e.js` runs the page against an Android emulator.
+
+Files go straight from phone to phone. Based on [Flying Carpet](https://github.com/spieglt/FlyingCarpet) by Theron Spiegl, GPL-3.0.

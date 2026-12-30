@@ -1,0 +1,123 @@
+// The real page in Chrome against a debug build of TouchDrop in an emulator. Bluetooth is replaced by
+// a socket (TouchActivity's "wire" extra); everything after it is real: key exchange, WebRTC, files.
+// node test/e2e.js <emulator serial> <folder for screenshots>. Needs photo.jpg in that emulator's gallery.
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import net from 'node:net'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const [serial, shots] = process.argv.slice(2), root = new URL('..', import.meta.url).pathname
+const wait = ms => new Promise(r => setTimeout(r, ms)), sha = b => createHash('sha256').update(b).digest('hex')
+const adb = (...a) => execFileSync(homedir() + '/Library/Android/sdk/platform-tools/adb', ['-s', serial, ...a], { maxBuffer: 1 << 28 })
+const phoneShot = name => writeFileSync(join(shots, name), adb('exec-out', 'screencap', '-p'))
+async function until(what, test, ms = 20000) {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(200)) { const v = await test(); if (v) return v }
+  phoneShot('stuck-phone.png'); await shot('stuck-page.png'); throw new Error('gave up waiting for ' + what)
+}
+function find(label) {
+  let ui = ''
+  try { ui = adb('exec-out', 'uiautomator', 'dump', '/dev/tty').toString() } catch {}
+  for (const n of ui.match(/<node [^>]*>/g) ?? []) if (n.match(/ text="([^"]*)"/)?.[1].toLowerCase() === label.toLowerCase()) {
+    const [a, b, c, d] = n.match(/bounds="([^"]*)"/)[1].match(/\d+/g).map(Number)
+    return [(a + c) >> 1, (b + d) >> 1]
+  }
+}
+const tap = async (...labels) => { // whichever is there first
+  const [label, at] = await until(labels.join(' or '), () => { for (const l of labels) { const at = find(l); if (at) return [l, at] } })
+  adb('shell', 'input', 'tap', ...at.map(String)); return label
+}
+
+const types = { js: 'text/javascript', css: 'text/css', html: 'text/html' }
+const web = createServer((q, r) => { const f = q.url === '/' ? '/index.html' : q.url; try { r.setHeader('content-type', types[f.split('.').pop()] ?? ''); r.end(readFileSync(root + f)) } catch { r.statusCode = 404; r.end() } }).listen(0)
+const profile = join(tmpdir(), 'touchdrop-e2e-' + process.pid); mkdirSync(profile)
+const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile,
+  '--no-first-run', '--disable-features=WebRtcHideLocalIpsWithMdns', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+const port = await new Promise(r => chrome.stderr.on('data', d => { const m = String(d).match(/127\.0\.0\.1:(\d+)/); if (m) r(m[1]) }))
+const target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page')
+const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise(r => { ws.onopen = r })
+let id = 0; const pending = new Map(); let wire = null
+const call = (method, params = {}) => new Promise((ok, no) => { pending.set(++id, [ok, no]); ws.send(JSON.stringify({ id, method, params })) })
+const run = async js => { const r = await call('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true, userGesture: true }); if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails)); return r.result.value }
+const shot = async name => writeFileSync(join(shots, name), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'))
+ws.onmessage = e => {
+  const m = JSON.parse(e.data)
+  if (m.id) { const [ok, no] = pending.get(m.id); pending.delete(m.id); m.error ? no(new Error(m.error.message)) : ok(m.result) }
+  else if (m.method === 'Runtime.bindingCalled') {
+    if (m.params.payload === 'open') {
+      wire = net.connect(4791, '127.0.0.1'); let rest = ''
+      wire.on('data', d => { const lines = (rest + d).split('\n'); rest = lines.pop(); for (const l of lines) run(`__notify("${l}")`) })
+      wire.on('close', () => run('__gone()').catch(() => {}))
+    } else if (m.params.payload === 'close') wire?.destroy(); else wire.write(m.params.payload + '\n')
+  } else if (m.method === 'Runtime.exceptionThrown') console.log('PAGE ERROR', m.params.exceptionDetails.exception?.description)
+  else if (m.method === 'Runtime.consoleAPICalled') console.log('page:', ...m.params.args.map(a => a.description ?? a.value))
+}
+const fake = () => {
+  const device = new EventTarget(), from = new EventTarget()
+  from.startNotifications = async () => {}
+  window.__notify = b64 => { from.value = new DataView(Uint8Array.from(atob(b64), c => c.charCodeAt()).buffer); from.dispatchEvent(new Event('characteristicvaluechanged')) }
+  window.__gone = () => device.dispatchEvent(new Event('gattserverdisconnected'))
+  const to = { writeValueWithResponse: async v => { if (v.length > 182) throw Error('too long'); __wire(btoa(String.fromCharCode(...v))) } }
+  device.gatt = { connect: async () => { __wire('open'); return { getPrimaryService: async () => ({ getCharacteristic: async u => u.endsWith('02') ? to : from }) } }, disconnect: () => __wire('close') }
+  Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => device } })
+  navigator.canShare = () => true
+  navigator.share = async ({ files }) => { window.__shared = await Promise.all(files.map(async f => [f.name, f.type, f.size, [...new Uint8Array(await crypto.subtle.digest('SHA-256', await f.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('')])) }
+}
+const title = () => run('document.getElementById("title").textContent')
+const press = label => run(`(()=>{const b=[...document.querySelectorAll('#bottom button')].find(b=>b.textContent===${JSON.stringify(label)});if(!b)throw Error('no ${label}');b.click()})()`)
+const near = async (...levels) => { for (const l of levels) { wire.write(`rssi ${l}\n`); await wait(130) } }
+
+let ok = false
+try {
+  await call('Runtime.enable'); await call('Page.enable'); await call('DOM.enable'); await call('Runtime.addBinding', { name: '__wire' })
+  await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  await call('Page.addScriptToEvaluateOnNewDocument', { source: `(${fake})()` })
+  adb('forward', 'tcp:4791', 'tcp:4791')
+  const app = (...more) => adb('shell', 'am', 'start', '-n', 'app.touchdrop/dev.spiegl.flyingcarpet.TouchActivity', ...more)
+  adb('shell', 'am', 'force-stop', 'app.touchdrop'); app('--es', 'demo', 'none', '--es', 'wire', '1'); await wait(2500)
+  await call('Page.navigate', { url: `http://localhost:${web.address().port}/` }); await wait(1200)
+  await shot('p1-start.png'); await press('Connect')
+  await until('the link', async () => /Ready to receive/.test(await title())); console.log('linked')
+
+  // page to Android
+  const mine = [['Notă ă î.txt', Buffer.from('bună ziua')], ['empty.txt', Buffer.alloc(0)], ['big.bin', randomBytes(60e6)]]
+  for (const [n, b] of mine) writeFileSync(join(profile, n), b)
+  const picked = [...mine.map(m => join(profile, m[0]))], photo = join(profile, 'photo.jpg')
+  adb('pull', '/sdcard/Pictures/photo.jpg', photo); picked.unshift(photo)
+  const { root: doc } = await call('DOM.getDocument'), { nodeId } = await call('DOM.querySelector', { nodeId: doc.nodeId, selector: '#files' })
+  await call('DOM.setFileInputFiles', { nodeId, files: picked }); await wait(900)
+  await near(-66, -58, -52); await wait(500); await shot('p2-near.png'); phoneShot('a2-near.png')
+  await near(-39, -37); await wait(350); await shot('p3-touch.png'); await wait(1500)
+  console.log('page says:', await title()); phoneShot('a3-offered.png')
+  await tap('Accept')
+  const next = await tap('Use this folder').catch(() => null); if (next) await tap('Allow')
+  let t = Date.now(), seen = false
+  await until('the end', async () => { const now = await title(); if (!seen && /^Sending/.test(now)) { seen = true; await shot('p4-sending.png') } if (/work/.test(now)) throw new Error(await run('document.getElementById("more").textContent')); return now === 'Sent' }, 60000)
+  console.log(`sent in ${(Date.now() - t) / 1000} s`); await wait(900); await shot('p5-sent.png'); phoneShot('a5-received.png')
+  const there = adb('shell', 'cd /sdcard/Pictures; sha256sum *').toString()
+  for (const p of picked) if (!there.includes(sha(readFileSync(p)))) throw new Error('missing on Android: ' + p)
+  console.log('PASS page to Android,', picked.length, 'files identical')
+
+  // Android to page
+  await press('Done'); await tap('Done'); await wait(800)
+  await tap('Files'); await wait(1500); await tap('photo.jpg'); await wait(1500)
+  await until('its files', async () => /has 1 file/.test(await title())); await shot('p6-theirs.png')
+  await near(-75, -80, -85, -85); await near(-39, -36, -35)
+  await until('the offer', async () => /wants to share/.test(await title())); await wait(900); await shot('p7-offered.png')
+  await press('Accept')
+  await until('the end', async () => (await title()) === 'Received'); await wait(700); await shot('p8-received.png'); phoneShot('a8-sent.png')
+  await press('Save'); const [[name, type, bytes, hash]] = await until('saving', () => run('window.__shared'))
+  if (hash !== sha(readFileSync(photo))) throw new Error('the photo changed on the way')
+  console.log('PASS Android to page,', name, type, bytes, 'bytes identical')
+
+  // the link drops and comes back by itself
+  await press('Done'); wire.destroy(); await until('noticing', async () => /Looking/.test(await title()))
+  await until('coming back', async () => /Ready/.test(await title())); console.log('PASS reconnects')
+  ok = true
+} catch (e) { console.log('FAIL', e.message) } finally {
+  try { console.log(adb('logcat', '-d', '-s', 'WebTransfer', 'TouchLink', 'AndroidRuntime:E').toString().split('\n').slice(-14).join('\n')) } catch {}
+  ws.close(); chrome.kill(); web.close(); try { adb('forward', '--remove', 'tcp:4791') } catch {}
+  process.exit(ok ? 0 : 1)
+}
