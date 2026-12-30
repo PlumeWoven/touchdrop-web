@@ -46,6 +46,7 @@ ws.onmessage = e => {
   const m = JSON.parse(e.data)
   if (m.id) { const [ok, no] = pending.get(m.id); pending.delete(m.id); m.error ? no(new Error(m.error.message)) : ok(m.result) }
   else if (m.method === 'Runtime.bindingCalled') {
+    if (m.params.payload === 'open' && wire && !wire.destroyed) return // a reloaded page finds the connection still there
     if (m.params.payload === 'open') {
       wire = net.connect(4791, '127.0.0.1'); let rest = ''
       wire.on('data', d => { const lines = (rest + d).split('\n'); rest = lines.pop(); for (const l of lines) run(`__notify("${l}")`) })
@@ -60,8 +61,10 @@ const fake = () => {
   window.__notify = b64 => { from.value = new DataView(Uint8Array.from(atob(b64), c => c.charCodeAt()).buffer); from.dispatchEvent(new Event('characteristicvaluechanged')) }
   window.__gone = () => device.dispatchEvent(new Event('gattserverdisconnected'))
   const to = { writeValueWithResponse: async v => { if (v.length > 182) throw Error('too long'); __wire(btoa(String.fromCharCode(...v))) } }
-  device.gatt = { connect: async () => { __wire('open'); return { getPrimaryService: async () => ({ getCharacteristic: async u => u.endsWith('02') ? to : from }) } }, disconnect: () => __wire('close') }
-  Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => device } })
+  const pair = { readValue: async () => { window.__paired = (window.__paired ?? 0) + 1 } }
+  device.id = 'the phone'
+  device.gatt = { connect: async () => { if (window.__away) throw new Error('not in range'); __wire('open'); return { getPrimaryService: async () => ({ getCharacteristic: async u => u.endsWith('02') ? to : u.endsWith('04') ? pair : from }) } }, disconnect: () => __wire('close') }
+  Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => device, getDevices: async () => [{ id: 'another phone' }, device] } })
   navigator.canShare = () => true
   navigator.share = async ({ files }) => { window.__shared = await Promise.all(files.map(async f => [f.name, f.type, f.size, [...new Uint8Array(await crypto.subtle.digest('SHA-256', await f.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('')])) }
 }
@@ -130,8 +133,14 @@ try {
   // the link drops and comes back by itself
   await press('Done'); await wait(300)
   if (await title() !== 'Ready to receive') throw new Error('still offering what was already received')
-  wire.destroy(); await until('noticing', async () => /Looking/.test(await title()))
-  await until('coming back', async () => /Ready/.test(await title())); console.log('PASS reconnects')
+  const more = () => run('document.getElementById("more").textContent'), back = why => until(why, async () => /^Pick something/.test(await more()), 25000)
+  if (await run('window.__paired') !== 1) throw new Error('should have paired once')
+  wire.destroy(); await until('noticing', async () => /^Reconnecting/.test(await more())); await shot('r1-reconnecting.png'); await back('coming back'); console.log('PASS reconnects')
+  await run('window.__away = true'); wire.destroy(); await wait(52000)
+  if (!/Still looking/.test(await more())) throw new Error('gave up: ' + await more()); await shot('r2-away.png')
+  await run('window.__away = false'); await back('coming back after a long time away'); console.log('PASS reconnects after 52 s away, by itself')
+  if (await run('window.__paired') !== 1) throw new Error('asked to pair again')
+  await call('Page.reload'); await wait(500); const from = Date.now(); await back('coming back after a reload'); console.log(`PASS reconnects ${((Date.now() - from) / 1000).toFixed(1)} s after a reload, without a tap`)
 
   // with TouchDrop closed on the phone: everything happens in a banner over the home screen, and without
   // the permission for that, in a notification. TouchDrop's own screen never opens.

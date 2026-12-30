@@ -5,6 +5,7 @@
 export const SERVICE = '7d0c5a10-3b1e-4c55-9b0e-5f1a6e2d7c01'
 export const TO_ANDROID = '7d0c5a10-3b1e-4c55-9b0e-5f1a6e2d7c02'
 export const TO_IOS = '7d0c5a10-3b1e-4c55-9b0e-5f1a6e2d7c03'
+export const PAIR = '7d0c5a10-3b1e-4c55-9b0e-5f1a6e2d7c04' // reading it makes the phones pair, once
 export const HELLO = 1, KEY = 2, REVEAL = 3, SEALED = 0x10
 const MAX = 64 * 1024
 const utf8 = new TextEncoder(), text = new TextDecoder()

@@ -23,19 +23,19 @@ const size = n => {
 // ---- link ----
 
 const link = new Link({
-  linked(code) { s.link = 'on'; s.code = code; s.problem = null; tellFeel(); tellAboutMe(); show() },
+  linked(code) { s.link = 'on'; s.tired = false; stayAwake(); s.code = code; s.problem = null; tellFeel(); tellAboutMe(); show() },
   unlinked() {
     s.link = 'lost'; level = 0; s.latest = null
     if (s.phase === 'asking' || s.phase === 'offered') fail('The phones lost each other. Touch them again')
     if (s.phase === 'ready') s.theirs = null
     show()
   },
-  trouble(e) { s.link = 'off'; s.problem = say(e); show() },
+  tired() { s.tired = true; show() },
   message: heard,
 })
 const tellAboutMe = () => {
   const mine = s.phase === 'done' && s.sending ? null : s.mine // what's been sent isn't on offer any more
-  link.send('info', { web: true, name: /iPad/.test(navigator.userAgent) ? 'iPad' : 'iPhone', files: mine?.files ?? 0, bytes: mine?.bytes ?? 0, label: mine?.label })
+  link.send('info', { web: true, recalls: link.recalls, name: /iPad/.test(navigator.userAgent) ? 'iPad' : 'iPhone', files: mine?.files ?? 0, bytes: mine?.bytes ?? 0, label: mine?.label })
 }
 const tellFeel = () => link.send('feel', { value: Number($('feel').value) })
 const say = e => {
@@ -44,10 +44,13 @@ const say = e => {
   return `The phones couldn't connect${why.length > 3 ? ` (${why})` : ''}. Try again`
 }
 
+const stayAwake = () => { if (!document.hidden && link.linked) navigator.wakeLock?.request('screen').catch(() => {}) }
+document.addEventListener('visibilitychange', stayAwake)
+
 async function connect() {
   feelKnocks()
-  s.link = 'finding'; s.problem = null; show()
-  try { await link.choose(); navigator.wakeLock?.request('screen').catch(() => {}) } catch (e) {
+  s.link = 'finding'; s.problem = null; s.tired = false; show()
+  try { await link.choose() } catch (e) {
     console.warn(e)
     if (!link.linked) { s.link = 'off'; s.problem = say(e); show() }
   }
@@ -209,8 +212,9 @@ function words() {
   }
   if (!navigator.bluetooth) return ['Open this page in Bluefy', "Safari doesn't give web pages Bluetooth. Bluefy is a free browser that does"]
   if (s.link === 'finding') return ['Connecting', 'Choose the Android phone if a list appears. It may have no name']
-  if (s.link === 'lost') return ['Looking for the Android phone', 'Keep it close, with Bluetooth on']
   if (s.problem) return ['Not connected', s.problem]
+  // a link that drops comes back by itself, so that's only mentioned, never announced
+  if (s.link === 'lost') return [s.mine ? 'Ready to send' : 'Ready to receive', s.tired ? `Can't find ${peer} yet. Still looking. If it's right here, connect again` : `Reconnecting to ${peer}`]
   if (s.link === 'off') return ['Find the Android phone', 'Keep it close with Bluetooth on, then connect here']
   if (s.hint) return ['Not yet', s.hint]
   if (level > .6) return ['Almost there', 'Touch the tops of the phones together']
@@ -227,7 +231,7 @@ function buttons() {
     case 'failed': return [['OK', reset, true]]
   }
   if (!navigator.bluetooth) return [['Get Bluefy', () => { location.href = 'https://apps.apple.com/app/id1492822055' }, true]]
-  return s.link === 'off' ? [['Connect', connect, true]] : s.link === 'on' && s.mine ? [['Send', () => link.send('tap'), true]] : []
+  return s.link === 'off' || s.link === 'lost' && s.tired ? [['Connect', connect, true]] : s.link === 'on' && s.mine ? [['Send', () => link.send('tap'), true]] : []
 }
 
 function fill(row, list) {
@@ -294,5 +298,7 @@ $('photos').onchange = e => choose(e.target)
 $('files').onchange = e => choose(e.target)
 try { $('feel').value = localStorage.getItem('feel') ?? 0 } catch { $('feel').value = 0 }
 $('feel').oninput = () => { try { localStorage.setItem('feel', $('feel').value) } catch {} tellFeel() }
+addEventListener('click', () => { if (link.linked) feelKnocks() }) // iOS only asks about motion after a tap
 addEventListener('beforeunload', e => { if (s.phase === 'moving' || s.arrived.length) e.preventDefault() })
 show()
+link.recall().then(found => { if (found && s.link === 'off') { s.link = 'lost'; show() } }).catch(e => console.warn('recall', e))
