@@ -6,11 +6,16 @@ uniform float2 size; uniform float time; uniform float level; uniform float touc
 float scatter(float i, float salt) { return fract(sin((i + 1.0) * salt) * 437.58); }
 float melt(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
 float age(float i) { return (touch - i * 0.14) / 1.25; }
+// a touch: a round tube of glass runs out from the top edge and pinches off into beads, the same as the ones files travel in
 float ripple(float2 p, float i) {
     float own = age(i);
     if (own <= 0.0 || own >= 1.0) return 1e4;
-    float reach = size.y * 1.12 * (1.0 - pow(1.0 - own, 2.2));
-    return abs(length(p - float2(size.x * 0.5, 0.0)) - reach) - ((30.0 - 7.0 * i) * (1.0 - own) + 1.0);
+    float2 q = p - float2(size.x * 0.5, 0.0);
+    float across = length(q) - size.y * 1.12 * (1.0 - pow(1.0 - own, 2.2)), along = atan(q.x, q.y) * (length(q) - across) / 40.0 + i * 0.37;
+    float apart = smoothstep(0.08, 0.5, own), left = pow(1.0 - own, 0.35), bead = floor(along), seed = scatter(bead + i * 31.0, 12.99);
+    float tube = abs(across) - (11.0 - 1.5 * i) * (1.0 - 1.35 * apart) * left + 18.0 * smoothstep(0.65, 1.0, apart);
+    float2 at = float2((along - bead - 0.5) * 40.0, across - (scatter(bead + i * 31.0, 39.35) - 0.5) * 34.0 * apart);
+    return melt(tube, length(at) - (5.0 + 8.0 * seed) * apart * left, 12.0);
 }
 float liquid(float2 p) {
     float breath = sin(time * 1.6), middle = size.x * 0.5;
@@ -27,16 +32,15 @@ float liquid(float2 p) {
         float2 at = float2(middle + arc * (seed - 0.5) * size.x * 0.5, heart * (1.0 - along));
         d = melt(d, length(p - at) - (3.0 + 8.0 * scatter(i, 5.71)) * moving * smoothstep(0.0, 0.25, arc), 20.0);
     }
-    return min(d, min(ripple(p, 0.0), min(ripple(p, 1.0), ripple(p, 2.0))));
+    for (int n = 0; n < 3; n++) d = melt(d, ripple(p, float(n)), 22.0);
+    return d;
 }
 // xy: which way the surface leans, z: how steeply, w: how much of it is here
 float4 surface(float2 p) {
     float d = liquid(p);
     if (d > 1.0) return float4(0.0, 0.0, d, 0.0);
     float2 lean = float2(liquid(p + float2(0.8, 0.0)) - d, liquid(p + float2(0.0, 0.8)) - d);
-    float fade = 1.0;
-    for (int n = 0; n < 3; n++) if (ripple(p, float(n)) <= d + 0.01) fade = pow(1.0 - age(float(n)), 0.7);
-    return float4(lean / max(length(lean), 0.0001), d, fade * (1.0 - smoothstep(-0.5, 0.7, d)));
+    return float4(lean / max(length(lean), 0.0001), d, 1.0 - smoothstep(-0.5, 0.7, d));
 }
 // light from the upper left, bright on that rim and more faintly across from it; premultiplied
 float4 shine(float4 s) {

@@ -92,7 +92,7 @@ try {
   await until('the link', async () => /Ready to receive/.test(await title())); console.log('linked')
 
   // with nothing picked, holding the phones together does nothing at all
-  const apart = () => near(-70, -80, -85, -85, -85), together = () => near(-29, -27, -26, -26, -26)
+  const apart = () => near(-70, -80, -85, -85, -85), together = () => near(-31, -29, -27, -26, -26)
   const quiet = async why => { await wait(700); if (!/^Ready|has 1 file/.test(await title()) || !(await run("document.getElementById('ring').hidden"))) throw new Error('reacted ' + why + ': ' + await title()) }
   await apart(); await together(); await quiet('to a touch with nothing picked'); if (find('Not yet')) throw new Error('the phone reacted'); console.log('PASS nothing picked, nothing happens')
 
