@@ -32,9 +32,10 @@ const link = new Link({
   trouble(e) { s.link = 'off'; s.problem = say(e); show() },
   message: heard,
 })
-const tellAboutMe = () => link.send('info', {
-  web: true, name: /iPad/.test(navigator.userAgent) ? 'iPad' : 'iPhone', files: s.mine?.files ?? 0, bytes: s.mine?.bytes ?? 0, label: s.mine?.label,
-})
+const tellAboutMe = () => {
+  const mine = s.phase === 'done' && s.sending ? null : s.mine // what's been sent isn't on offer any more
+  link.send('info', { web: true, name: /iPad/.test(navigator.userAgent) ? 'iPad' : 'iPhone', files: mine?.files ?? 0, bytes: mine?.bytes ?? 0, label: mine?.label })
+}
 const tellFeel = () => link.send('feel', { value: Number($('feel').value) })
 const say = e => {
   const why = String(e?.message ?? '')
@@ -139,7 +140,7 @@ async function move() {
     end(error, files) {
       if (transfer !== mine) return
       transfer = null
-      if (error) fail(error.message); else { clearTimeout(slow); s.progress = 1; s.arrived = files ?? []; s.phase = 'done' }
+      if (error) fail(error.message); else { clearTimeout(slow); s.progress = 1; s.arrived = files ?? []; s.phase = 'done'; if (s.sending) tellAboutMe() }
       show()
     },
   })

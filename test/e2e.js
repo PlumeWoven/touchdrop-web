@@ -76,6 +76,7 @@ try {
   await call('Page.addScriptToEvaluateOnNewDocument', { source: `(${fake})()` })
   adb('forward', 'tcp:4791', 'tcp:4791')
   const app = (...more) => adb('shell', 'am', 'start', '-n', 'app.touchdrop/dev.spiegl.flyingcarpet.TouchActivity', ...more)
+  adb('shell', 'cd /sdcard/Pictures && rm -f big*.bin empty*.txt Not*.txt photo\\ *.jpg')
   adb('shell', 'am', 'force-stop', 'app.touchdrop'); app('--es', 'demo', 'none', '--es', 'wire', '1'); await wait(2500)
   await call('Page.navigate', { url: `http://localhost:${web.address().port}/` }); await wait(1200)
   await shot('p1-start.png'); await press('Connect')
@@ -98,11 +99,12 @@ try {
   console.log(`sent in ${(Date.now() - t) / 1000} s`); await wait(900); await shot('p5-sent.png'); phoneShot('a5-received.png')
   const there = adb('shell', 'cd /sdcard/Pictures; sha256sum *').toString()
   for (const p of picked) if (!there.includes(sha(readFileSync(p)))) throw new Error('missing on Android: ' + p)
+  if (!there.includes('photo (1).jpg')) throw new Error('a second copy lost its extension')
   console.log('PASS page to Android,', picked.length, 'files identical')
 
   // Android to page
   await press('Done'); await tap('Done'); await wait(800)
-  await tap('Files'); await wait(1500); await tap('photo.jpg'); await wait(1500)
+  await tap('Files'); await wait(1500); await tap('photo (1).jpg'); await wait(1500)
   await until('its files', async () => /has 1 file/.test(await title())); await shot('p6-theirs.png')
   await near(-75, -80, -85, -85); await near(-39, -36, -35)
   await until('the offer', async () => /wants to share/.test(await title())); await wait(900); await shot('p7-offered.png')
@@ -113,7 +115,9 @@ try {
   console.log('PASS Android to page,', name, type, bytes, 'bytes identical')
 
   // the link drops and comes back by itself
-  await press('Done'); wire.destroy(); await until('noticing', async () => /Looking/.test(await title()))
+  await press('Done'); await wait(300)
+  if (await title() !== 'Ready to receive') throw new Error('still offering what was already received')
+  wire.destroy(); await until('noticing', async () => /Looking/.test(await title()))
   await until('coming back', async () => /Ready/.test(await title())); console.log('PASS reconnects')
   ok = true
 } catch (e) { console.log('FAIL', e.message) } finally {
