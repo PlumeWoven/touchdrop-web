@@ -19,7 +19,7 @@ async function until(what, test, ms = 20000) {
 }
 function find(label) {
   let ui = ''
-  try { ui = adb('exec-out', 'uiautomator', 'dump', '/dev/tty').toString() } catch {}
+  try { ui = adb('exec-out', 'uiautomator', 'dump', '--windows', '/dev/tty').toString() } catch {}
   for (const n of ui.match(/<node [^>]*>/g) ?? []) if (n.match(/ text="([^"]*)"/)?.[1].toLowerCase() === label.toLowerCase()) {
     const [a, b, c, d] = n.match(/bounds="([^"]*)"/)[1].match(/\d+/g).map(Number)
     return [(a + c) >> 1, (b + d) >> 1]
@@ -77,7 +77,8 @@ try {
   await call('Page.addScriptToEvaluateOnNewDocument', { source: `(${fake})()` })
   adb('forward', 'tcp:4791', 'tcp:4791')
   const app = (...more) => adb('shell', 'am', 'start', '-n', 'app.touchdrop/dev.spiegl.flyingcarpet.TouchActivity', ...more)
-  adb('shell', 'cd /sdcard/Pictures && rm -f big*.bin empty*.txt Not*.txt photo\\ *.jpg')
+  adb('shell', 'cd /sdcard && rm -f Pictures/big*.bin Pictures/empty*.txt Pictures/Not*.txt Pictures/photo\\ *.jpg; rm -rf Pictures/TouchDrop Download/TouchDrop; mkdir Pictures/TouchDrop; cp Pictures/photo.jpg Pictures/TouchDrop/photo.jpg')
+  adb('shell', 'content', 'call', '--uri', 'content://media', '--method', 'scan_volume', '--arg', 'external_primary')
   adb('shell', 'am', 'force-stop', 'app.touchdrop'); app('--es', 'demo', 'none', '--es', 'wire', '1'); await wait(2500)
   await call('Page.navigate', { url: `http://localhost:${web.address().port}/` }); await wait(1200)
   await shot('p1-start.png')
@@ -101,11 +102,10 @@ try {
   await near(-37, -34, -32); await wait(350); await shot('p3-touch.png'); await wait(1500)
   console.log('page says:', await title()); phoneShot('a3-offered.png')
   await tap('Accept')
-  const next = await tap('Use this folder').catch(() => null); if (next) await tap('Allow')
   let t = Date.now(), seen = false
   await until('the end', async () => { const now = await title(); if (!seen && /^Sending/.test(now)) { seen = true; await shot('p4-sending.png') } if (/work/.test(now)) throw new Error(await run('document.getElementById("more").textContent')); return now === 'Sent' }, 60000)
   console.log(`sent in ${(Date.now() - t) / 1000} s`); await wait(900); await shot('p5-sent.png'); phoneShot('a5-received.png')
-  const there = adb('shell', 'cd /sdcard/Pictures; sha256sum *').toString()
+  const there = adb('shell', 'cd /sdcard; sha256sum Pictures/TouchDrop/* Download/TouchDrop/*').toString()
   for (const p of picked) if (!there.includes(sha(readFileSync(p)))) throw new Error('missing on Android: ' + p)
   if (!there.includes('photo (1).jpg')) throw new Error('a second copy lost its extension')
   console.log('PASS page to Android,', picked.length, 'files identical')
@@ -128,30 +128,42 @@ try {
   wire.destroy(); await until('noticing', async () => /Looking/.test(await title()))
   await until('coming back', async () => /Ready/.test(await title())); console.log('PASS reconnects')
 
-  // with TouchDrop closed on the phone: a touch opens it, and without that permission there's a notification
+  // with TouchDrop closed on the phone: everything happens in a banner over the home screen, and without
+  // the permission for that, in a notification. TouchDrop's own screen never opens.
   const { nodeId: again } = await call('DOM.querySelector', { nodeId: (await call('DOM.getDocument')).root.nodeId, selector: '#files' })
   const top = () => adb('shell', 'dumpsys', 'activity', 'activities').toString().match(/topResumedActivity.*/)?.[0] ?? ''
+  const notOpened = () => { if (/TouchActivity/.test(top())) throw new Error('TouchDrop opened itself') }
   const leave = async () => { adb('shell', 'input', 'keyevent', 'HOME'); await until('home', () => !/touchdrop/.test(top())); await wait(500) }
+  const apart = () => near(-70, -80, -85, -85, -85), together = () => near(-37, -34, -32, -32, -32)
+  if (find('Done')) await tap('Done')
   for (const allowed of [true, false]) {
     adb('shell', 'appops', 'set', 'app.touchdrop', 'SYSTEM_ALERT_WINDOW', allowed ? 'allow' : 'deny')
-    if (find('Done')) await tap('Done')
     await leave()
     await call('DOM.setFileInputFiles', { nodeId: again, files: [photo] }); await wait(700)
-    await near(-70, -80, -85, -85, -85); await near(-37, -34, -32, -32, -32)
-    await until('the page to ask', async () => /^Waiting/.test(await title()))
-    if (allowed) {
-      await until('the screen to open', () => /TouchActivity/.test(top())); await wait(250); phoneShot('b1-opened.png')
-      await tap('Accept')
-    } else {
-      await wait(1500); if (/TouchActivity/.test(top())) throw new Error('opened without permission')
-      phoneShot('b2-notification.png'); adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await wait(1200); phoneShot('b3-shade.png')
-      await tap('Accept')
-    }
-    await until('the end', async () => (await title()) === 'Sent'); await wait(800)
-    phoneShot(allowed ? 'b1-done.png' : 'b4-after.png')
+    await apart(); const film = allowed && spawn(homedir() + '/Library/Android/sdk/platform-tools/adb', ['-s', serial, 'shell', 'screenrecord', '--time-limit', '7', '/data/local/tmp/touch.mp4']); if (film) await wait(900)
+    if (allowed) { await near(-50, -46, -44, -44); phoneShot('b0-near.png') }
+    await together(); if (allowed) phoneShot('b1-touch.png')
+    await until('the page to ask', async () => /^Waiting/.test(await title())); await wait(1500); phoneShot(allowed ? 'b2-banner.png' : 'c1-notification.png')
+    notOpened()
+    // Android puts its own pop-up away after a few seconds, too soon for a slow test, so that one is answered in the shade
+    if (!allowed) { adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await wait(1000); phoneShot('c1-shade.png') }
+    await tap('Accept')
+    await until('the end', async () => (await title()) === 'Sent'); await wait(700); phoneShot(allowed ? 'b3-received.png' : 'c2-received.png'); notOpened()
     if (!allowed) adb('shell', 'cmd', 'statusbar', 'collapse')
-    await press('Done'); console.log('PASS closed,', allowed ? 'opens itself' : 'by notification')
+    if (allowed) { await tap('Open'); await wait(3500); phoneShot('b4-open.png'); notOpened(); adb('pull', '/data/local/tmp/touch.mp4', join(shots, 'touch.mp4')) }
+    await press('Done'); console.log('PASS closed, accepted in the', allowed ? 'banner' : 'notification')
   }
+
+  // sending without our screen: the widget's Files, a touch, and the banner goes by itself
+  adb('shell', 'appops', 'set', 'app.touchdrop', 'SYSTEM_ALERT_WINDOW', 'allow'); await leave()
+  adb('shell', 'am', 'start', '-n', 'app.touchdrop/dev.spiegl.flyingcarpet.SendActivity', '-a', 'app.touchdrop.FILES')
+  await wait(1500); await tap('photo.jpg'); await until('the banner', () => find('Touch to send')); phoneShot('d1-armed.png'); notOpened()
+  await run('delete window.__shared'); await apart(); await together()
+  await until('the offer', async () => /wants to share/.test(await title())); await press('Accept')
+  await until('the end', async () => (await title()) === 'Received'); await wait(500); phoneShot('d2-sent.png'); notOpened()
+  await press('Save'); const [[, , , hash2]] = await until('saving', () => run('window.__shared'))
+  if (hash2 !== hash) throw new Error('the photo sent from the home screen changed on the way')
+  await until('the banner to go', () => !find('Sent')); console.log('PASS sent from the home screen')
   ok = true
 } catch (e) { console.log('FAIL', e.message) } finally {
   try { console.log(adb('logcat', '-d', '-s', 'WebTransfer', 'TouchLink', 'AndroidRuntime:E').toString().split('\n').slice(-14).join('\n')) } catch {}
