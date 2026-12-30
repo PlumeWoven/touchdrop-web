@@ -1,14 +1,15 @@
 // Where a touch leads. The same steps run in TouchModel.kt on Android, which decides when the phones
 // touch: a web page can't measure distance.
+import { glide } from './glass.js'
 import { Link } from './link.js'
-import { Light } from './light.js'
+import { Liquid } from './liquid.js'
 import { Transfer } from './transfer.js'
 
 const $ = id => document.getElementById(id)
 const still = matchMedia('(prefers-reduced-motion: reduce)')
 const s = {
   phase: 'ready', link: 'off', peer: null, code: '', mine: null, theirs: null, latest: null,
-  sending: false, hint: null, problem: null, progress: 0, file: 0, arrived: [],
+  kind: 1, sending: false, hint: null, problem: null, progress: 0, file: 0, arrived: [],
 }
 let chosen = [], transfer = null, slow = 0, level = 0
 
@@ -83,7 +84,7 @@ async function picture(image) {
 
 function touched(from) {
   s.hint = null; level = 1
-  light.touch()
+  liquid.touch()
   if (from === 'ios' && s.mine) {
     s.sending = true; s.phase = 'asking'
     if (s.mine.thumb) link.send('thumb', { image: s.mine.thumb })
@@ -108,6 +109,7 @@ async function choose(input) {
   const files = [...input.files]
   input.value = ''
   if (!files.length || s.phase === 'moving') return
+  s.kind = input.id === 'photos' ? 1 : 2
   if (s.mine?.picture) URL.revokeObjectURL(s.mine.picture)
   chosen = files
   s.mine = { files: files.length, bytes: files.reduce((n, f) => n + f.size, 0), label: files.length === 1 ? files[0].name : `${files.length} files` }
@@ -219,25 +221,20 @@ function words() {
 
 function buttons() {
   switch (s.phase) {
-    case 'asking': case 'moving': return [[['Cancel', cancel]], []]
-    case 'offered': return [[['Decline', () => { link.send('decline'); reset() }], ['Accept', accept, true]], []]
-    case 'done': return [[...(s.arrived.length ? [['Done', reset], ['Save', save, true]] : [['Done', reset, true]])], []]
-    case 'failed': return [[['OK', reset, true]], []]
+    case 'asking': case 'moving': return [['Cancel', cancel]]
+    case 'offered': return [['Decline', () => { link.send('decline'); reset() }], ['Accept', accept, true]]
+    case 'done': return s.arrived.length ? [['Done', reset], ['Save', save, true]] : [['Done', reset, true]]
+    case 'failed': return [['OK', reset, true]]
   }
-  if (!navigator.bluetooth) return [[['Get Bluefy', () => { location.href = 'https://apps.apple.com/app/id1492822055' }, true]], []]
-  const small = [['Settings', () => $('settings').showModal()]]
-  if (s.link === 'finding' || s.link === 'lost') return [[], small]
-  if (s.link === 'off') return [[['Connect', connect, true]], small]
-  if (s.mine) small.unshift(['Clear', () => { clear(); s.hint = null; tellAboutMe(); show() }])
-  if (s.mine || s.theirs) small.unshift(['Share without touching', () => link.send('tap')])
-  return [[[s.mine ? 'Change photos' : 'Photos', () => $('photos').click(), !s.mine], ['Files', () => $('files').click(), !s.mine]], small]
+  if (!navigator.bluetooth) return [['Get Bluefy', () => { location.href = 'https://apps.apple.com/app/id1492822055' }, true]]
+  return s.link === 'off' ? [['Connect', connect, true]] : []
 }
 
 function fill(row, list) {
   const key = JSON.stringify(list.map(b => [b[0], !!b[2]]))
   if (row.dataset.key !== key) { // rebuilding under a finger would swallow the tap
     row.dataset.key = key
-    row.replaceChildren(...list.map(([label, , main]) => Object.assign(document.createElement('button'), { textContent: label, className: main ? 'main' : '' })))
+    row.replaceChildren(...list.map(([label, , main]) => Object.assign(document.createElement('button'), { textContent: label, className: main ? 'solid' : 'solid soft glass' })))
   }
   list.forEach((b, i) => { row.children[i].onclick = b[1] })
 }
@@ -254,9 +251,14 @@ const ONE = '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M
 const MANY = '<svg viewBox="0 0 24 24"><path d="M8 3h7l4 4v11H8zM15 3v4h4M8 6H5v15h11v-3"/></svg>'
 
 function show() {
-  const [title, more] = words(), [main, small] = buttons()
+  const [title, more] = words(), ready = s.phase === 'ready'
   put('title', title); put('more', more ?? '')
-  fill($('buttons'), main); fill($('small'), small)
+  fill($('buttons'), buttons())
+  $('gear').hidden = !ready; $('tabs').hidden = !ready || !navigator.bluetooth
+  $('pill').hidden = !ready || s.link !== 'on' || !(s.mine || s.theirs)
+  const at = s.mine ? s.kind : 0
+  ;[...$('tabs').querySelectorAll(':scope > button')].forEach((b, i) => { b.classList.toggle('on', i === at); b.ariaPressed = String(i === at) })
+  settle()
   const ring = s.phase === 'moving' || s.phase === 'done'
   const parcel = ring || s.phase === 'failed' && !s.mine ? null : s.phase === 'offered' ? s.theirs : s.mine
   $('ring').hidden = !ring; $('ring').classList.toggle('done', s.phase === 'done')
@@ -272,17 +274,24 @@ function show() {
       $('picture').innerHTML = parcel.picture ? '' : look
     }
   }
-  light.target = s.phase === 'ready' ? level : .35
-  light.moving = s.phase === 'moving'; light.sending = s.sending
+  liquid.target = s.phase === 'ready' ? level : .35
+  liquid.moving = s.phase === 'moving'; liquid.sending = s.sending
   showProgress()
 }
 
-const light = new Light($('light'), (near, time) => {
+const liquid = new Liquid($('liquid'), (near, time) => {
   const pull = s.phase === 'ready' ? near : 0
   $('card').style.transform = `translateY(${-pull * 56}px) scale(${1 - .05 * pull},${1 + .1 * pull})`
   $('phones').style.gap = `${Math.max(2, 26 * (1 - .75 * (still.matches ? .5 : .5 + .5 * Math.sin(time * 1.6))) * (1 - near))}px`
 })
 
+const settle = glide($('tabs'))
+$('tabs').querySelectorAll(':scope > button').forEach((b, i) => {
+  b.onclick = () => { if (i) $(i === 1 ? 'photos' : 'files').click(); else if (s.mine) { clear(); s.hint = null; tellAboutMe(); show() } }
+})
+$('pill').onclick = () => link.send('tap')
+$('gear').onclick = () => $('settings').showModal()
+$('settings').onclick = e => { if (e.target === e.currentTarget && e.clientY < e.currentTarget.getBoundingClientRect().top) e.currentTarget.close() }
 $('photos').onchange = e => choose(e.target)
 $('files').onchange = e => choose(e.target)
 try { $('feel').value = localStorage.getItem('feel') ?? 0 } catch { $('feel').value = 0 }

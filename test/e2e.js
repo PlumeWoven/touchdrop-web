@@ -72,14 +72,22 @@ const near = async (...levels) => { for (const l of levels) { wire.write(`rssi $
 let ok = false
 try {
   await call('Runtime.enable'); await call('Page.enable'); await call('DOM.enable'); await call('Runtime.addBinding', { name: '__wire' })
-  await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: process.env.LOOK ?? 'dark' }] })
   await call('Page.addScriptToEvaluateOnNewDocument', { source: `(${fake})()` })
   adb('forward', 'tcp:4791', 'tcp:4791')
   const app = (...more) => adb('shell', 'am', 'start', '-n', 'app.touchdrop/dev.spiegl.flyingcarpet.TouchActivity', ...more)
   adb('shell', 'cd /sdcard/Pictures && rm -f big*.bin empty*.txt Not*.txt photo\\ *.jpg')
   adb('shell', 'am', 'force-stop', 'app.touchdrop'); app('--es', 'demo', 'none', '--es', 'wire', '1'); await wait(2500)
   await call('Page.navigate', { url: `http://localhost:${web.address().port}/` }); await wait(1200)
-  await shot('p1-start.png'); await press('Connect')
+  await shot('p1-start.png')
+  await run("document.getElementById('gear').click()"); await wait(600); await shot('p0-settings.png'); await run("document.getElementById('settings').close()")
+  const [x, y, third] = await run("(()=>{const r=document.getElementById('tabs').getBoundingClientRect();return [r.x+r.width/6,r.y+r.height/2,r.width/3]})()")
+  const mouse = (type, x) => call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'mouse' })
+  await mouse('mousePressed', x); for (let i = 1; i <= 8; i++) { await mouse('mouseMoved', x + third * .55 * i / 8); await wait(20) }
+  await wait(150); await shot('p0-drag.png'); await mouse('mouseMoved', x + 5); await wait(200); await mouse('mouseReleased', x + 5); await wait(500)
+  if (await run("Math.abs(document.querySelector('.lens').getBoundingClientRect().x - document.querySelector('.tab').getBoundingClientRect().x)") > 1) throw new Error('the glass did not settle')
+  await press('Connect')
   await until('the link', async () => /Ready to receive/.test(await title())); console.log('linked')
 
   // page to Android

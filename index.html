@@ -5,25 +5,32 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self';img-src 'self' blob: data:;object-src 'none';base-uri 'none';form-action 'none'">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#0a0c10">
+<meta name="theme-color" content="#000" media="(prefers-color-scheme:dark)">
+<meta name="theme-color" content="#fafafb">
 <title>TouchDrop</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<canvas id="light" aria-hidden="true"></canvas>
+<button id="gear" class="glass" aria-label="Settings"><svg class="i" viewBox="0 0 24 24"><path d="M4 7.500h8.500M17.500 7.500H20M4 16.500h2.500M11.500 16.500H20"/><circle cx="15" cy="7.500" r="2.500"/><circle cx="9" cy="16.500" r="2.500"/></svg></button>
 <main id="stage">
-  <div id="phones" aria-hidden="true"><div class="phone other"></div><div class="phone"></div></div>
+  <div id="phones" aria-hidden="true"><div class="phone other clear"></div><div class="phone clear"></div></div>
   <div id="card" hidden><div id="picture"></div><div id="label"></div><div id="size"></div></div>
-  <div id="ring" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden>
-    <svg viewBox="0 0 156 156"><defs><linearGradient id="blend"><stop stop-color="#ffb357"/><stop offset="1" stop-color="#35e0c2"/></linearGradient></defs>
-      <circle class="track" cx="78" cy="78" r="73.5"/><circle id="arc" cx="78" cy="78" r="73.5" pathLength="100" stroke-dasharray="100 200" stroke-dashoffset="100"/></svg>
-    <svg id="tick" viewBox="0 0 156 156"><path pathLength="100" d="M47 79 69 101 109 55"/></svg>
+  <div id="ring" class="clear" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden>
+    <svg viewBox="0 0 160 160"><circle class="track" cx="80" cy="80" r="68"/><circle id="arc" cx="80" cy="80" r="68" pathLength="100" stroke-dasharray="100 200" stroke-dashoffset="100"/></svg>
+    <svg id="tick" viewBox="0 0 160 160"><path pathLength="100" d="M50 81 71 102 110 58"/></svg>
     <span id="percent"></span>
   </div>
 </main>
+<canvas id="liquid" aria-hidden="true"></canvas>
 <section id="bottom">
   <div aria-live="polite"><h1 id="title"></h1><p id="more"></p></div>
-  <div class="row" id="buttons"></div><div id="small"></div>
+  <button id="pill" class="glass pill" hidden>Share without touching</button>
+  <div class="row" id="buttons"></div>
+  <div class="tabs glass" id="tabs" role="group" aria-label="What to do when the phones touch">
+    <button class="tab"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v10.500M7.800 10.500 12 14.700l4.200-4.200M4.500 15.500V18A2 2 0 0 0 6.500 20h11a2 2 0 0 0 2-2v-2.500"/></svg><span>Receive</span></button>
+    <button class="tab"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3.500"/><path d="m4.500 16.500 4.200-4.200a1.500 1.500 0 0 1 2.100 0l6.700 6.700"/><circle cx="15.200" cy="8.800" r="1.300"/></svg><span>Photos</span></button>
+    <button class="tab"><svg class="i" viewBox="0 0 24 24"><path d="M13.500 3.500H8a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8zM13.500 3.500V8H18M9.500 12.500h5M9.500 16h5"/></svg><span>Files</span></button>
+  </div>
 </section>
 <input type="file" id="photos" accept="image/*,video/*" multiple hidden>
 <input type="file" id="files" multiple hidden>
@@ -33,8 +40,8 @@
   <input type="range" id="feel" min="-8" max="8" step="1">
   <div class="ends"><span>Firm</span><span>Easy</span></div>
   <p>Move towards Easy if touching the phones does nothing, or towards Firm if they connect before they meet.</p>
-  <p>Based on <a href="https://github.com/spieglt/FlyingCarpet">Flying Carpet by Theron Spiegl</a>, GPL-3.0</p>
-  <form method="dialog" class="row"><button>Done</button></form>
+  <p>Based on <a href="https://github.com/spieglt/FlyingCarpet">Flying Carpet by Theron Spiegl</a>, GPL-3.0. Glass after <a href="licenses/Vue-Web-Liquid-Glass-LICENSE.txt">Vue Web Liquid Glass by mkj0kjay</a>, MIT. Typefaces: <a href="licenses/Literata-OFL.txt">Literata</a> and <a href="licenses/Onest-OFL.txt">Onest</a>, OFL</p>
+  <form method="dialog"><button class="solid">Done</button></form>
 </dialog>
 <script type="module" src="app.js"></script>
 </body>
