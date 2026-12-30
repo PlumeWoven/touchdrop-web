@@ -11,7 +11,8 @@ const s = {
   phase: 'ready', link: 'off', peer: null, code: '', mine: null, theirs: null, latest: null,
   kind: 1, sending: false, hint: null, problem: null, progress: 0, file: 0, arrived: [],
 }
-let chosen = [], transfer = null, slow = 0, level = 0
+let transfer = null, slow = 0, level = 0, since = 0
+const BY_BLUETOOTH = 20e6 // more than this would take many minutes
 
 const count = p => p?.files === 1 ? '1 file' : `${p?.files ?? 0} files`
 const size = n => {
@@ -26,12 +27,14 @@ const link = new Link({
   linked(code) { s.link = 'on'; s.tired = false; stayAwake(); s.code = code; s.problem = null; tellFeel(); tellAboutMe(); show() },
   unlinked() {
     s.link = 'lost'; level = 0; s.latest = null
+    if (transfer?.bluetooth) { stop(); fail('The phones lost each other. Keep them close, then send it again') }
     if (s.phase === 'asking' || s.phase === 'offered') fail('The phones lost each other. Touch them again')
     if (s.phase === 'ready') s.theirs = null
     show()
   },
   tired() { s.tired = true; show() },
   message: heard,
+  bytes: data => transfer?.hear(data.slice().buffer),
 })
 const tellAboutMe = () => {
   const mine = s.phase === 'done' && s.sending ? null : s.mine // what's been sent isn't on offer any more
@@ -60,6 +63,8 @@ function heard(m) {
   switch (m.t) {
     case 'info':
       s.peer = String(m.name ?? 'The Android phone').slice(0, 60)
+      s.ble = !!m.ble; s.peerWifi = m.wifi !== false
+      if (m.piece >= 20) link.piece = Math.min(512, m.piece)
       s.latest = m.files > 0 ? { files: m.files, bytes: m.bytes ?? 0, label: String(m.label ?? count(m)).slice(0, 200) } : null
       if (s.phase === 'ready') s.theirs = s.latest
       break
@@ -68,6 +73,7 @@ function heard(m) {
     case 'thumb': if (s.phase === 'offered' && s.theirs) picture(m.image); break
     case 'accept': if (s.phase === 'asking') move(); break
     case 'answer': transfer?.answer(m.sdp).catch(e => fail(`The transfer stopped: ${e.message}`)); break
+    case 'f': transfer?.hear(m.d); break
     case 'decline': if (s.phase === 'asking') fail(`${s.peer} declined`); break
     case 'cancel':
       if (s.phase === 'offered' || s.phase === 'asking') reset()
@@ -90,7 +96,9 @@ function touched(from, press) {
   if (!press) { level = 1; liquid.touch() }
   if (from === 'ios' && s.mine) {
     s.sending = true; s.phase = 'asking'
-    if (s.mine.thumb) link.send('thumb', { image: s.mine.thumb })
+    const thumb = s.mine.items[0].thumb
+    if (thumb) link.send('thumb', { image: thumb })
+    toFirst()
     fly([{ translate: '0 0', scale: '.95 1.1', opacity: 1 }, { opacity: 1, offset: .75 }, { translate: '0 -85vh', scale: '.5 1.65', opacity: 0 }], 420, 'cubic-bezier(.55,-.15,.85,.4)')
   } else if (from === 'android' && s.theirs) {
     s.sending = false; s.phase = 'offered'
@@ -101,37 +109,74 @@ function touched(from, press) {
   }[from] ?? 'Pick something to share on either phone first'
 }
 let gone = false // the card has left through the top
+let flight = null // kept, as a browser may not list the animations of something hidden
+const land = () => { flight?.cancel(); flight = null }
 function fly(frames, duration, easing) {
   gone = s.phase === 'asking'
-  if (!still.matches) requestAnimationFrame(() => $('card').animate(frames, { duration, easing, fill: 'forwards' }))
+  land()
+  if (!still.matches) flight = $('deck').animate(frames, { duration, easing, fill: 'forwards' })
 }
 
 // ---- choosing ----
 
-async function choose(input) {
+function choose(input) {
   const files = [...input.files]
   input.value = ''
   if (!files.length || s.phase === 'moving') return
   s.kind = input.id === 'photos' ? 1 : 2
-  if (s.mine?.picture) URL.revokeObjectURL(s.mine.picture)
-  chosen = files
-  s.mine = { files: files.length, bytes: files.reduce((n, f) => n + f.size, 0), label: files.length === 1 ? files[0].name : `${files.length} files` }
-  if (s.phase !== 'ready') reset(); else { s.hint = null; tellAboutMe(); show() }
-  const mine = s.mine
-  if (!files[0].type.startsWith('image/')) return
-  const url = URL.createObjectURL(files[0]), image = new Image()
-  image.src = url
-  try {
-    await image.decode()
-    const scale = 120 / Math.max(image.naturalWidth, image.naturalHeight), canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, image.naturalWidth * scale); canvas.height = Math.max(1, image.naturalHeight * scale)
-    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
-    mine.thumb = canvas.toDataURL('image/jpeg', .55).split(',')[1]
-    mine.picture = url
-    show()
-  } catch { URL.revokeObjectURL(url) }
+  clear()
+  take(files.map(file => ({ file, label: file.name, bytes: file.size })))
+  if (s.phase !== 'ready') reset(); else changed()
 }
-function clear() { chosen = []; if (s.mine?.picture) URL.revokeObjectURL(s.mine.picture); s.mine = null }
+const take = items => { s.mine = { items, files: items.length, bytes: items.reduce((n, i) => n + i.bytes, 0), label: items.length === 1 ? items[0].label : `${items.length} files` } }
+const changed = () => { s.hint = null; tellAboutMe(); show() }
+const forget = item => { item.gone = true; if (item.picture) URL.revokeObjectURL(item.picture) }
+function clear() { s.mine?.items.forEach(forget); s.mine = null }
+
+async function remove(item) {
+  if (s.phase !== 'ready' || !s.mine?.items.includes(item)) return
+  const rest = s.mine.items.filter(i => i !== item), card = cards.get(item)
+  if (rest.length) take(rest); else s.mine = null
+  if (rest.length && card && !still.matches) {
+    card.inert = true; card.dataset.leaving = 1
+    card.animate([{ opacity: 1, scale: 1 }, { opacity: 0, scale: .8, offset: .5 }, { opacity: 0, scale: .8, width: 0, marginLeft: 0 }], { duration: 300, easing: 'ease-out', fill: 'forwards' })
+      .finished.catch(() => {}).then(() => { card.remove(); forget(item) })
+  } else { card?.remove(); forget(item) }
+  cards.delete(item)
+  changed()
+}
+
+// Previews are made small, one at a time and only for cards about to be seen: a hundred full photos wouldn't fit in memory.
+let drawing = Promise.resolve()
+const seen = new IntersectionObserver(found => {
+  for (const f of found) if (f.isIntersecting) { seen.unobserve(f.target); const item = f.target.item; drawing = drawing.then(() => preview(item)).catch(() => {}) }
+}, { rootMargin: '0px 400px' })
+const patience = (promise, ms) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error('slow')), ms))])
+
+async function preview(item) {
+  if (item.gone || item.picture) return
+  const { file } = item, video = file.type.startsWith('video/')
+  if (!video && !/^image\/|^application\/pdf$/.test(file.type)) return // Safari draws a PDF's first page as a picture
+  const url = URL.createObjectURL(file), source = document.createElement(video ? 'video' : 'img')
+  try {
+    if (video) {
+      Object.assign(source, { muted: true, playsInline: true, preload: 'auto' })
+      const there = new Promise((ok, no) => { source.onseeked = ok; source.onerror = no; source.onloadedmetadata = () => { source.currentTime = Math.min(.1, source.duration / 2 || 0) } })
+      source.src = url; source.load()
+      await patience(there, 5000)
+    } else { source.src = url; await patience(source.decode(), 15000) }
+    const wide = source.videoWidth || source.naturalWidth || 612, high = source.videoHeight || source.naturalHeight || 792
+    const draw = side => {
+      const scale = side / Math.max(wide, high), canvas = document.createElement('canvas'), c = canvas.getContext('2d')
+      canvas.width = Math.max(1, wide * scale); canvas.height = Math.max(1, high * scale)
+      c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height); c.drawImage(source, 0, 0, canvas.width, canvas.height)
+      return canvas
+    }
+    item.thumb = draw(120).toDataURL('image/jpeg', .55).split(',')[1]
+    const small = await new Promise(done => draw(900).toBlob(done, 'image/jpeg', .85))
+    if (small && !item.gone) { item.picture = URL.createObjectURL(small); show() }
+  } finally { URL.revokeObjectURL(url); source.removeAttribute('src') }
+}
 
 // ---- moving ----
 
@@ -140,21 +185,48 @@ function accept() { link.send('accept'); move(); show() }
 async function move() {
   s.phase = 'moving'; s.progress = 0; s.file = 0; s.arrived = []
   const all = Math.max(1, (s.sending ? s.mine : s.theirs)?.bytes ?? 1)
-  const mine = transfer = new Transfer(s.sending ? chosen : null, {
+  const mine = transfer = new Transfer(s.sending ? s.mine.items.map(i => i.file) : null, {
     progress(file, bytes) { if (transfer === mine) { s.file = file; s.progress = Math.max(s.progress, Math.min(1, bytes / all)); showProgress() } },
     end(error, files) {
       if (transfer !== mine) return
       transfer = null
-      if (error) fail(error.message); else { clearTimeout(slow); s.progress = 1; s.arrived = files ?? []; s.phase = 'done'; if (s.sending) tellAboutMe() }
+      if (error) { link.send('cancel'); fail(error.message) } else { clearTimeout(slow); s.progress = 1; s.arrived = files ?? []; s.phase = 'done'; if (s.sending) tellAboutMe() }
       show()
     },
+    stuck: () => around(mine),
   })
-  slow = setTimeout(() => {
-    if (transfer !== mine || s.progress) return
-    stop(); link.send('cancel'); fail("The phones couldn't reach each other. Check they're on the same Wi-Fi, with no VPN"); show()
-  }, 40000)
-  try { const sdp = await mine.offer(); if (transfer === mine) link.send('offer', { sdp }) }
-  catch (e) { if (transfer === mine) { stop(); link.send('cancel'); fail(`This browser couldn't open a direct link: ${e.message}`); show() } }
+  try {
+    const sdp = await mine.offer()
+    if (transfer !== mine) return
+    link.send('offer', { sdp })
+    slow = setTimeout(around, all < 2e6 ? 5000 : 8000, mine) // for something small Bluetooth is quick anyway
+  } catch (e) { console.warn('no direct link', e); around(mine) }
+}
+
+/** There's no way from phone to phone through a network. Bluetooth is slow but always there. */
+function around(mine) {
+  if (transfer !== mine || mine.open || mine.bluetooth) return
+  clearTimeout(slow)
+  const bytes = (s.sending ? s.mine : s.theirs)?.bytes ?? 0
+  if (s.ble && bytes <= BY_BLUETOOTH) {
+    link.send('byble')
+    since = Date.now()
+    mine.useBluetooth({
+      get bufferedAmount() { return link.waiting },
+      send: data => typeof data === 'string' ? link.send('f', { d: data }) : link.sendBytes(new Uint8Array(data)),
+    })
+    return show()
+  }
+  stop(); link.send('cancel', { why: 'network' })
+  fail(`${s.peerWifi ? "The phones aren't on the same network" : `${s.peer} isn't on Wi-Fi`}, and this is too big for Bluetooth. Put both on one Wi-Fi, or join one to the other's hotspot`)
+  show()
+}
+/** Only over Bluetooth, where it matters. Rounded, so it doesn't flicker. */
+function pace() {
+  if (!transfer?.bluetooth) return ''
+  const gone = (Date.now() - since) / 1000, left = gone / s.progress * (1 - s.progress)
+  if (gone < 2 || s.progress < .01) return 'Over Bluetooth'
+  return `Over Bluetooth, about ${left > 60 ? `${Math.ceil(left / 60)} min` : `${Math.max(10, Math.ceil(left / 10) * 10)} s`} left`
 }
 function stop() { const old = transfer; transfer = null; old?.cancel() }
 function fail(why) { clearTimeout(slow); s.problem = why; s.phase = 'failed' }
@@ -165,7 +237,7 @@ function reset() {
   if (s.phase === 'done' && s.sending) clear()
   Object.assign(s, { phase: 'ready', progress: 0, hint: null, problem: null, theirs: s.latest, sending: false, arrived: [] })
   level = 0; gone = false
-  $('card').getAnimations().forEach(a => a.cancel())
+  land()
   tellAboutMe(); show()
 }
 
@@ -206,7 +278,7 @@ function words() {
   switch (s.phase) {
     case 'asking': return [`Waiting for ${peer}`, `It should show the code ${s.code}`]
     case 'offered': return [`${peer} wants to share`, `${count(p)}, ${size(p.bytes)}. It should show the code ${s.code}`]
-    case 'moving': return [s.sending ? `Sending to ${peer}` : `Receiving from ${peer}`, p?.files > 1 ? `File ${Math.min(p.files, s.file + 1)} of ${p.files}` : p?.label ?? '']
+    case 'moving': return [s.sending ? `Sending to ${peer}` : `Receiving from ${peer}`, [p?.files > 1 ? `File ${Math.min(p.files, s.file + 1)} of ${p.files}` : p?.label, pace()].filter(Boolean).join('. ')]
     case 'done': return s.sending ? ['Sent', `${count(p)} on ${peer} now`] : ['Received', `Save ${p?.files === 1 ? 'it' : 'them'} before you go. This page doesn't keep files`]
     case 'failed': return ["That didn't work", s.problem]
   }
@@ -218,7 +290,7 @@ function words() {
   if (s.link === 'off') return ['Find the Android phone', 'Keep it close with Bluetooth on, then connect here']
   if (s.hint) return ['Not yet', s.hint]
   if (level > .6) return ['Almost there', 'Touch the tops of the phones together']
-  return s.mine ? ['Ready to send', 'Press Send, or touch the tops of the phones together']
+  return s.mine ? ['Ready to send', `${s.mine.files > 1 ? `${count(s.mine)}, ${size(s.mine.bytes)}. ` : ''}Press Send, or touch the tops of the phones together`]
     : s.theirs ? [`${peer} has ${count(s.theirs)}`, 'Press Send there, or touch the tops of the phones together']
     : ['Ready to receive', `Pick something here to send, or send from ${peer}`]
 }
@@ -254,6 +326,44 @@ function showProgress() {
 const ONE = '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></svg>'
 const MANY = '<svg viewBox="0 0 24 24"><path d="M8 3h7l4 4v11H8zM15 3v4h4M8 6H5v15h11v-3"/></svg>'
 
+const CROSS = '<i class="glass"><svg viewBox="0 0 16 16"><path d="m3.500 3.500 9 9M12.500 3.500l-9 9"/></svg></i>'
+const cards = new Map() // what's shown, by item
+const toFirst = () => { $('deck').scrollLeft = 0 }
+
+/** One card for each of our own files, or a single one for what the other phone has. */
+function deal(parcel) {
+  const items = parcel.items ?? [parcel], ready = s.phase === 'ready' && !!parcel.items
+  // a parcel from the other phone is replaced as its picture comes; its card can stay
+  if (!parcel.items && cards.size === 1) { const [[old, card]] = cards; if (!old.file && old !== parcel) { cards.clear(); cards.set(parcel, card) } }
+  const fresh = !items.some(i => cards.has(i))
+  for (const [item, card] of cards) if (!items.includes(item)) { card.remove(); cards.delete(item) }
+  if (fresh) $('deck').replaceChildren()
+  for (const item of items) {
+    let card = cards.get(item)
+    if (!card) {
+      card = Object.assign(document.createElement('div'), { className: 'card', item })
+      card.innerHTML = '<div class="picture"></div><div class="label"></div><div class="size"></div>'
+      if (item.file) {
+        const drop = Object.assign(document.createElement('button'), { className: 'drop', innerHTML: CROSS, ariaLabel: `Remove ${item.label}`, onclick: () => remove(item) })
+        card.append(drop); seen.observe(card)
+      }
+      cards.set(item, card); $('deck').append(card)
+    }
+    const [picture, label, bytes, drop] = card.children
+    if (label.textContent !== item.label) label.textContent = item.label
+    if (bytes.textContent !== size(item.bytes)) bytes.textContent = size(item.bytes)
+    if (drop) drop.hidden = !ready
+    const look = item.picture ?? (item.files > 1 ? MANY : ONE)
+    if (picture.dataset.look !== look) {
+      picture.dataset.look = look
+      picture.style.backgroundImage = item.picture ? `url("${item.picture}")` : ''
+      picture.innerHTML = item.picture ? '' : look
+    }
+  }
+  $('deck').classList.toggle('many', ready && items.length > 1)
+  if (fresh) toFirst()
+}
+
 function show() {
   const [title, more] = words(), ready = s.phase === 'ready'
   put('title', title); put('more', more ?? '')
@@ -265,18 +375,10 @@ function show() {
   const ring = s.phase === 'moving' || s.phase === 'done'
   const parcel = ring || s.phase === 'failed' && !s.mine ? null : s.phase === 'offered' ? s.theirs : s.mine
   $('ring').hidden = !ring; $('ring').classList.toggle('done', s.phase === 'done')
-  $('card').hidden = !parcel || (s.phase === 'asking' && still.matches)
+  $('deck').hidden = !parcel || (s.phase === 'asking' && still.matches)
   $('phones').hidden = !!parcel || s.phase !== 'ready'
-  if (s.phase !== 'asking' && gone) { gone = false; $('card').getAnimations().forEach(a => a.cancel()) }
-  if (parcel) {
-    put('label', parcel.label); put('size', size(parcel.bytes))
-    const look = parcel.picture ?? (parcel.files > 1 ? MANY : ONE)
-    if ($('picture').dataset.look !== look) {
-      $('picture').dataset.look = look
-      $('picture').style.backgroundImage = parcel.picture ? `url("${parcel.picture}")` : ''
-      $('picture').innerHTML = parcel.picture ? '' : look
-    }
-  }
+  if (s.phase !== 'asking' && gone) { gone = false; land() }
+  if (parcel) deal(parcel)
   liquid.target = s.phase === 'ready' ? level : .35
   liquid.moving = s.phase === 'moving'; liquid.sending = s.sending
   showProgress()
@@ -284,13 +386,13 @@ function show() {
 
 const liquid = new Liquid($('liquid'), (near, time) => {
   const pull = s.phase === 'ready' ? near : 0
-  $('card').style.transform = `translateY(${-pull * 56}px) scale(${1 - .05 * pull},${1 + .1 * pull})`
+  $('deck').style.transform = `translateY(${-pull * 56}px) scale(${1 - .05 * pull},${1 + .1 * pull})`
   $('phones').style.gap = `${Math.max(2, 26 * (1 - .75 * (still.matches ? .5 : .5 + .5 * Math.sin(time * 1.6))) * (1 - near))}px`
 })
 
 const settle = glide($('tabs'))
 $('tabs').querySelectorAll(':scope > button').forEach((b, i) => {
-  b.onclick = () => { if (i) $(i === 1 ? 'photos' : 'files').click(); else if (s.mine) { clear(); s.hint = null; tellAboutMe(); show() } }
+  b.onclick = () => { if (i) $(i === 1 ? 'photos' : 'files').click(); else if (s.mine) { clear(); changed() } }
 })
 $('gear').onclick = () => $('settings').showModal()
 $('settings').onclick = e => { if (e.target === e.currentTarget && e.clientY < e.currentTarget.getBoundingClientRect().top) e.currentTarget.close() }

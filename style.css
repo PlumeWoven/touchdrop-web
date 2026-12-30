@@ -21,7 +21,7 @@ h1{font-size:28px;line-height:1.18}h2{font-size:26px;line-height:1.2}
 
 /* Glass. The light falls from the upper left: the rim is bright there and, more faintly, across from it. */
 .glass{position:relative;background:var(--glass);-webkit-backdrop-filter:var(--frost);backdrop-filter:var(--frost);box-shadow:0 8px 30px var(--shade),0 1px 3px rgba(0,0,0,.08),inset 0 1px 6px var(--edge2)}
-:is(.glass,.clear,.lens,dialog,#card)::after{content:"";position:absolute;inset:0;padding:1px;border-radius:inherit;pointer-events:none;
+:is(.glass,.clear,.lens,dialog,.card)::after{content:"";position:absolute;inset:0;padding:1px;border-radius:inherit;pointer-events:none;
 background:linear-gradient(150deg,var(--edge),var(--edge2) 32%,transparent 50%,var(--edge2) 72%,color-mix(in srgb,var(--edge) 70%,transparent));
 -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
 svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;display:block}
@@ -36,11 +36,19 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stro
 .phone{width:70px;height:130px;border-radius:18px;position:relative}
 .phone::before{content:"";position:absolute;top:8px;left:50%;width:18px;height:2.5px;margin-left:-9px;border-radius:2px;background:color-mix(in srgb,var(--ink) 55%,transparent)}
 .phone.other{transform:rotate(180deg)}.phone.other::after{transform:rotate(180deg)}
-#card{position:relative;width:216px;border-radius:32px;background:var(--card);box-shadow:0 13px 44px var(--shade);transform-origin:top;will-change:transform}
-#picture{height:204px;border-radius:32px 32px 0 0;display:grid;place-items:center;background-size:cover;background-position:center}
-#picture svg{width:60px;fill:none;stroke:var(--muted);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
-#label{padding:13px 20px 0;font:600 17px/1.25 Literata,serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#size{padding:3px 20px 16px;font-size:14px;color:var(--muted)}
+/* what's picked, side by side; the padding leaves room for the shadows a scroller would cut off */
+#deck{display:flex;width:100vw;padding:56px calc(50% - 108px);overflow:auto hidden;overscroll-behavior:contain;scroll-snap-type:x mandatory;scrollbar-width:none;transform-origin:top;will-change:transform}
+#deck::-webkit-scrollbar{display:none}
+#deck.many{pointer-events:auto}
+.card{position:relative;flex:none;width:216px;border-radius:32px;background:var(--card);box-shadow:0 13px 44px var(--shade);scroll-snap-align:center;overflow:hidden}
+.card+.card{margin-left:14px}
+.drop{position:absolute;z-index:1;top:0;right:0;width:52px;height:52px;display:grid;place-items:center;pointer-events:auto}
+.drop i{position:relative;width:32px;height:32px;border-radius:50%;display:grid;place-items:center}
+.drop svg{width:16px;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;fill:none}
+.picture{height:204px;border-radius:32px 32px 0 0;display:grid;place-items:center;background-size:cover;background-position:center}
+.picture svg{width:60px;fill:none;stroke:var(--muted);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.label{padding:13px 20px 0;font:600 17px/1.25 Literata,serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.size{padding:3px 20px 16px;font-size:14px;color:var(--muted)}
 #ring{position:relative;width:160px;height:160px;border-radius:50%;display:grid;place-items:center}
 #ring svg{position:absolute;inset:0;transform:rotate(-90deg);fill:none;stroke-width:6;stroke-linecap:round}
 #ring .track{stroke:color-mix(in srgb,var(--ink) 12%,transparent)}#arc{stroke:var(--ink);transition:stroke-dashoffset .35s linear}

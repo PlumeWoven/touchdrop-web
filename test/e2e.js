@@ -20,7 +20,7 @@ async function until(what, test, ms = 20000) {
 function find(label) {
   let ui = ''
   try { ui = adb('exec-out', 'uiautomator', 'dump', '--windows', '/dev/tty').toString() } catch {}
-  for (const n of ui.match(/<node [^>]*>/g) ?? []) if (n.match(/ text="([^"]*)"/)?.[1].toLowerCase() === label.toLowerCase()) {
+  for (const n of ui.match(/<node [^>]*>/g) ?? []) if ([/ text="([^"]*)"/, / content-desc="([^"]*)"/].some(m => n.match(m)?.[1].toLowerCase() === label.toLowerCase())) {
     const [a, b, c, d] = n.match(/bounds="([^"]*)"/)[1].match(/\d+/g).map(Number)
     return [(a + c) >> 1, (b + d) >> 1]
   }
@@ -82,7 +82,7 @@ try {
   const app = (...more) => adb('shell', 'am', 'start', '-n', 'app.touchdrop/dev.spiegl.flyingcarpet.TouchActivity', ...more)
   adb('shell', 'cd /sdcard && rm -f Pictures/big*.bin Pictures/empty*.txt Pictures/Not*.txt Pictures/photo\\ *.jpg; rm -rf Pictures/TouchDrop Download/TouchDrop; mkdir Pictures/TouchDrop; cp Pictures/photo.jpg Pictures/TouchDrop/photo.jpg')
   adb('shell', 'content', 'call', '--uri', 'content://media', '--method', 'scan_volume', '--arg', 'external_primary')
-  adb('shell', 'am', 'force-stop', 'app.touchdrop'); app('--es', 'demo', 'none', '--es', 'wire', '1'); await wait(2500)
+  adb('shell', 'am', 'force-stop', 'app.touchdrop'); app('--es', 'demo', 'none', '--es', 'wire', '1', '--ez', 'hotspot', process.env.HOTSPOT ? 'true' : 'false'); await wait(2500)
   await call('Page.navigate', { url: `http://localhost:${web.address().port}/` }); await wait(1200)
   await shot('p1-start.png')
   await run("document.getElementById('gear').click()"); await wait(600); await shot('p0-settings.png'); await run("document.getElementById('settings').close()")
@@ -130,8 +130,60 @@ try {
   if (hash !== sha(readFileSync(photo))) throw new Error('the photo changed on the way')
   console.log('PASS Android to page,', name, type, bytes, 'bytes identical')
 
+  // several picked: a card for each, and a button on it to leave it out
+  await press('Done'); await wait(300); if (find('Done')) await tap('Done')
+  const pick = async files => { const { nodeId } = await call('DOM.querySelector', { nodeId: (await call('DOM.getDocument')).root.nodeId, selector: '#files' }); await call('DOM.setFileInputFiles', { nodeId, files }); await wait(1200) }
+  const note = join(profile, 'Notă ă î.txt'), report = join(profile, 'report.bin'); writeFileSync(report, randomBytes(200e3))
+  await pick([photo, note, join(profile, 'big.bin'), report])
+  const cards = () => run("document.querySelectorAll('.card:not([data-leaving])').length"), words = () => run('document.getElementById("more").textContent')
+  if (await cards() !== 4 || !/^4 files/.test(await words())) throw new Error('not a card each: ' + await words())
+  if (!await run("document.querySelector('.card .picture').style.backgroundImage")) throw new Error('no preview')
+  await shot('e1-cards.png')
+  await run("document.getElementById('deck').scrollTo({left:460,behavior:'smooth'})"); await wait(800); await shot('e2-scrolled.png')
+  await run("document.querySelectorAll('.drop')[2].click()"); await wait(120); await shot('e3-leaving.png'); await wait(500); await shot('e4-left.png')
+  if (await cards() !== 3 || !/^3 files/.test(await words())) throw new Error('did not leave: ' + await words())
+  await until('the phone to know', () => find('iPhone has 3 files'))
+
+  // with no network between the phones the rest goes over Bluetooth, both ways
+  await run("window.__set = RTCPeerConnection.prototype.setRemoteDescription; RTCPeerConnection.prototype.setRemoteDescription = async () => {}")
+  adb('shell', 'rm -rf /sdcard/Pictures/TouchDrop/* /sdcard/Download/TouchDrop/*')
+  const size = [photo, note, report].reduce((n, f) => n + readFileSync(f).length, 0)
+  await press('Send'); await tap('Accept'); let from2 = Date.now(), slowShot = false
+  await until('the end over Bluetooth', async () => { const now = await title(); if (/work/.test(now)) throw new Error(await words()); if (!slowShot && /Bluetooth, about/.test(await words())) { slowShot = true; await shot('e5-bluetooth.png'); phoneShot('e5-phone.png') } return now === 'Sent' }, 90000)
+  const got = adb('shell', 'cd /sdcard; sha256sum Pictures/TouchDrop/* Download/TouchDrop/*').toString()
+  for (const p of [photo, note, report]) if (!got.includes(sha(readFileSync(p)))) throw new Error('missing after Bluetooth: ' + p)
+  if (got.trim().split('\n').length !== 3) throw new Error('sent what was left out: ' + got)
+  console.log(`PASS over Bluetooth to Android, ${size} bytes identical in ${(Date.now() - from2) / 1000} s, without the one left out`)
+  await press('Done'); await tap('Done'); await wait(500)
+
+  // the same on Android: three picked, two left out, back over Bluetooth
+  execFileSync('sips', ['-s', 'format', 'pdf', photo, '--out', join(profile, 'plan.pdf')])
+  const hold = async label => { const [x, y] = await until(label, () => find(label)); adb('shell', 'input', 'swipe', String(x), String(y), String(x), String(y), '900') }
+  adb('push', join(profile, 'plan.pdf'), '/sdcard/Download/plan.pdf'); adb('shell', 'content', 'call', '--uri', 'content://media', '--method', 'scan_volume', '--arg', 'external_primary')
+  await tap('Files'); await wait(1800)
+  await hold('photo.jpg'); await wait(600); phoneShot('f0-picker.png')
+  await tap('plan.pdf'); await wait(300); await tap('Notă ă î.txt'); await wait(300)
+  await tap('Select', 'Open'); await wait(1500); phoneShot('f1-cards.png')
+  await until('all three', async () => /has 3 files/.test(await title()))
+  const [wide, tall] = adb('shell', 'wm', 'size').toString().match(/\d+/g).map(Number)
+  adb('shell', 'input', 'swipe', String(wide * .8 | 0), String(tall * .4 | 0), String(wide * .2 | 0), String(tall * .4 | 0), '600'); await wait(900); phoneShot('f2-scrolled.png')
+  await tap('Remove plan.pdf'); await until('two left', async () => /has 2 files/.test(await title())); await wait(600); phoneShot('f3-left.png')
+  await tap('Remove Notă ă î.txt'); await wait(700); phoneShot('f4-one.png')
+  await until('one left', async () => /has 1 file/.test(await title()))
+  await run('delete window.__shared'); await tap('Send'); await until('the offer', async () => /wants to share/.test(await title())); await press('Accept')
+  await until('the end over Bluetooth', async () => { const now = await title(); if (/work/.test(now)) throw new Error(await words()); return now === 'Received' }, 90000)
+  await press('Save'); const [[backName, , backSize, backHash]] = await until('saving', () => run('window.__shared'))
+  if (!adb('shell', 'cd /sdcard; sha256sum Pictures/* Download/* 2>/dev/null').toString().includes(backHash)) throw new Error('changed on the way back')
+  console.log('PASS over Bluetooth to the page,', backName, backSize, 'bytes identical, after leaving out two of three')
+
+  // too big for that: it says so on both phones
+  await press('Done'); await tap('Done'); await pick([join(profile, 'big.bin')]); await press('Send'); await tap('Accept')
+  await until('giving up', async () => /work/.test(await title()), 20000); if (!/too big for Bluetooth/.test(await words())) throw new Error(await words())
+  await wait(300); await shot('e6-too-big.png'); if (await run("getComputedStyle(document.getElementById('deck')).opacity") !== '1') throw new Error('the card did not come back')
+   await wait(500); phoneShot('e6-phone.png'); await press('OK'); await tap('OK'); await run("document.querySelector('#tabs > button').click()")
+  await run('RTCPeerConnection.prototype.setRemoteDescription = window.__set'); console.log('PASS too big for Bluetooth, said so'); await wait(500)
+
   // the link drops and comes back by itself
-  await press('Done'); await wait(300)
   if (await title() !== 'Ready to receive') throw new Error('still offering what was already received')
   const more = () => run('document.getElementById("more").textContent'), back = why => until(why, async () => /^Pick something/.test(await more()), 25000)
   if (await run('window.__paired') !== 1) throw new Error('should have paired once')

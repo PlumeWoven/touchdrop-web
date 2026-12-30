@@ -11,7 +11,7 @@ const saved = { get: () => { try { return localStorage.getItem('phone') } catch 
 
 /**
  * The Bluetooth link to the Android phone. Once a phone has been chosen it is looked for, that one only, for
- * as long as the page is open. on: { linked(code), unlinked(), message(json), tired() }
+ * as long as the page is open. on: { linked(code), unlinked(), message(json), bytes(data), tired() }
  */
 export class Link {
   #on; #device; #to; #cipher; #assembler; #handshake; #ready; #failed = () => {}
@@ -68,7 +68,7 @@ export class Link {
   async #connect() {
     const round = ++this.#round
     this.#assembler = new Assembler()
-    this.#writes = this.#reads = Promise.resolve()
+    this.#writes = this.#reads = Promise.resolve(); this.waiting = 0; this.piece = 182
     this.#handshake = await Handshake.start()
     const server = await limit(this.#device.gatt.connect(), 30000)
     const service = await limit(server.getPrimaryService(SERVICE), 10000)
@@ -100,7 +100,9 @@ export class Link {
     } else if (message[0] === SEALED && !this.#cipher) {
       // meant for the page before a reload
     } else if (message[0] === SEALED) {
-      const m = JSON.parse(await this.#cipher.open(message.slice(1)))
+      const plain = await this.#cipher.openBytes(message.slice(1))
+      if (plain[0] === 0) return this.#on.bytes(plain.subarray(1)) // part of a file
+      const m = JSON.parse(new TextDecoder().decode(plain))
       if (m.t === 'pong') this.#answers = true; else this.#on.message(m)
     } else throw new Error('Unexpected message')
   }
@@ -109,14 +111,28 @@ export class Link {
     const cipher = this.#cipher
     if (cipher) this.#queue(async () => join([SEALED], await cipher.seal(JSON.stringify({ t, ...fields }))))
   }
+  /** Part of a file, when it has to go over Bluetooth. Marked with a leading 0, which no JSON starts with. */
+  sendBytes(data) {
+    const cipher = this.#cipher
+    if (!cipher) return
+    this.waiting += data.length
+    this.#queue(async () => join([SEALED], await cipher.seal(join([0], data))), data.length)
+  }
+  /** Bytes of files that haven't left yet, and what fits in one packet, which the Android phone knows. */
+  waiting = 0
+  piece = 182
   #write(message) { this.#queue(async () => message) }
-  #queue(make) {
+  #queue(make, size = 0) {
     const round = this.#round
     this.#writes = this.#writes.then(async () => {
       if (round !== this.#round) return
-      for (const piece of split(await make(), 182)) {
-        if (this.#to.writeValueWithResponse) await this.#to.writeValueWithResponse(piece); else await this.#to.writeValue(piece)
+      const to = this.#to, quick = to.properties?.writeWithoutResponse && to.writeValueWithoutResponse, pieces = split(await make(), this.piece)
+      for (const [i, piece] of pieces.entries()) {
+        // Waiting for an answer to every packet is slow; not waiting at all overruns the iPhone's queue and loses some.
+        if (quick && i % 6 !== 5 && i < pieces.length - 1) await to.writeValueWithoutResponse(piece)
+        else if (to.writeValueWithResponse) await to.writeValueWithResponse(piece); else await to.writeValue(piece)
       }
+      this.waiting = Math.max(0, this.waiting - size)
     }).catch(e => this.#broken(round, e))
   }
 

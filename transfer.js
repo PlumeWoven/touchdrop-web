@@ -2,6 +2,7 @@
 // text {"name","size"} then that file's bytes, for each file, then {"end":true}. The receiver answers
 // {"ack":bytes so far} and finally {"done":true}. The offer and answer travel over the sealed Bluetooth
 // link and carry the certificates' fingerprints, so nobody on the network can stand in for either phone.
+// Where the phones share no network, the same messages go over that Bluetooth link instead, slowly.
 
 const CHUNK = 48 * 1024, MB = 1024 * 1024
 const wait = ms => new Promise(r => setTimeout(r, ms))
@@ -17,21 +18,24 @@ const typeOf = name => TYPES[name.split('.').pop().toLowerCase()] ?? 'applicatio
 
 export class Transfer {
   #pc; #channel; #over = false; #acked = 0
+  open = false       // the direct link has opened
+  bluetooth = false  // it never did, and Bluetooth has taken over
   // receiving
   #parts = []; #loose = []; #looseSize = 0; #left = 0; #name = ''; #total = 0; #told = 0; #files = []
 
-  /** files: null to receive. on: { progress(file, bytes), end(error, received files) } */
+  /** files: null to receive. on: { progress(file, bytes), end(error, received files), stuck() when there's no direct way } */
   constructor(files, on) { this.files = files; this.on = on }
 
   async offer() {
     const pc = this.#pc = new RTCPeerConnection({ iceServers: [] })
     const channel = this.#channel = pc.createDataChannel('files')
     channel.binaryType = 'arraybuffer'
-    channel.onopen = () => { if (this.files) this.#send().catch(e => this.#end(e)) }
+    channel.onopen = () => { this.open = true; if (this.files) this.#send().catch(e => this.#end(e)) }
     channel.onmessage = e => { try { this.files ? this.#heard(JSON.parse(e.data)) : this.#receive(e.data) } catch (error) { this.#end(error) } }
     channel.onclose = () => this.#end(new Error('The Android phone went away before everything arrived'))
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') this.#end(new Error("The phones couldn't reach each other. Check they're on the same Wi-Fi, with no VPN"))
+      if (pc.connectionState !== 'failed') return
+      if (this.open) this.#end(new Error("The phones lost each other. Check they're still on the same Wi-Fi or hotspot")); else this.on.stuck()
     }
     await pc.setLocalDescription(await pc.createOffer())
     if (pc.iceGatheringState !== 'complete') {
@@ -39,14 +43,27 @@ export class Transfer {
     }
     return pc.localDescription.sdp
   }
-  answer(sdp) { return this.#pc.setRemoteDescription({ type: 'answer', sdp }) }
+  async answer(sdp) { if (!this.bluetooth && !this.#over) await this.#pc.setRemoteDescription({ type: 'answer', sdp }) }
+
+  /** From the start again, over the Bluetooth link. */
+  useBluetooth(pipe) {
+    this.bluetooth = true
+    if (this.#channel) this.#channel.onopen = this.#channel.onmessage = this.#channel.onclose = null
+    if (this.#pc) { this.#pc.onconnectionstatechange = null; this.#pc.close() }
+    this.#channel = pipe
+    if (this.files) this.#send().catch(e => this.#end(e))
+  }
+  hear(data) {
+    if (!this.bluetooth || this.#over) return
+    try { this.files ? this.#heard(JSON.parse(data)) : this.#receive(data) } catch (error) { this.#end(error) }
+  }
 
   cancel() { this.#over = true; this.#pc?.close() }
 
   #end(error, files) {
     if (this.#over) return
     this.#over = true
-    if (error) this.#pc.close(); else setTimeout(() => this.#pc.close(), 1500) // let the last message out
+    if (error) this.#pc?.close(); else setTimeout(() => this.#pc?.close(), 1500) // let the last message out
     this.on.end(error, files)
   }
 
@@ -56,19 +73,19 @@ export class Transfer {
   }
 
   async #send() {
-    const channel = this.#channel
+    const channel = this.#channel, slow = this.bluetooth, size = slow ? 8 * 1024 : CHUNK, most = slow ? 16 * 1024 : 4 * MB
     let sent = 0
     for (const [i, file] of this.files.entries()) {
       channel.send(JSON.stringify({ name: file.name, size: file.size }))
       for (let at = 0; at < file.size; at += MB) {
         const block = await file.slice(at, at + MB).arrayBuffer()
-        for (let from = 0; from < block.byteLength; from += CHUNK) {
-          while (!this.#over && (channel.bufferedAmount > 4 * MB || sent - this.#acked > 16 * MB)) await wait(4)
+        for (let from = 0; from < block.byteLength; from += size) {
+          while (!this.#over && (channel.bufferedAmount > most || sent - this.#acked > 16 * MB)) await wait(4)
           if (this.#over) return
-          const chunk = block.slice(from, from + CHUNK)
+          const chunk = block.slice(from, from + size)
           channel.send(chunk)
           sent += chunk.byteLength
-          this.on.progress(i, Math.min(sent, this.#acked + MB))
+          this.on.progress(i, slow ? Math.max(0, sent - channel.bufferedAmount) : Math.min(sent, this.#acked + MB))
         }
       }
     }
@@ -85,7 +102,7 @@ export class Transfer {
       if (this.#looseSize >= 8 * MB || !this.#left) { this.#parts.push(new Blob(this.#loose)); this.#loose = []; this.#looseSize = 0 }
       if (!this.#left) this.#keep()
       this.on.progress(this.#files.length - (this.#left ? 0 : 1), this.#total)
-      if (this.#total - this.#told >= MB || !this.#left) { this.#told = this.#total; this.#channel.send(JSON.stringify({ ack: this.#total })) }
+      if (this.#total - this.#told >= (this.bluetooth ? 8 * 1024 : MB) || !this.#left) { this.#told = this.#total; this.#channel.send(JSON.stringify({ ack: this.#total })) }
       return
     }
     const said = JSON.parse(data)

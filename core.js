@@ -55,12 +55,13 @@ class Cipher {
     return { name: 'AES-GCM', iv }
   }
   async seal(message) {
-    return new Uint8Array(await crypto.subtle.encrypt(Cipher.#with(this.#sent++), this.#out, utf8.encode(message)))
+    return new Uint8Array(await crypto.subtle.encrypt(Cipher.#with(this.#sent++), this.#out, typeof message === 'string' ? utf8.encode(message) : message))
   }
-  async open(data) {
+  async open(data) { return text.decode(await this.openBytes(data)) }
+  async openBytes(data) {
     const plain = await crypto.subtle.decrypt(Cipher.#with(this.#got), this.#in, data)
     this.#got++
-    return text.decode(plain)
+    return new Uint8Array(plain)
   }
 }
 

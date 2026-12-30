@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self';img-src 'self' blob: data:;object-src 'none';base-uri 'none';form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self';img-src 'self' blob: data:;media-src blob:;object-src 'none';base-uri 'none';form-action 'none'">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#000" media="(prefers-color-scheme:dark)">
 <meta name="theme-color" content="#fafafb">
@@ -14,7 +14,7 @@
 <button id="gear" class="glass" aria-label="Settings"><svg class="i" viewBox="0 0 24 24"><path d="M4 7.500h8.500M17.500 7.500H20M4 16.500h2.500M11.500 16.500H20"/><circle cx="15" cy="7.500" r="2.500"/><circle cx="9" cy="16.500" r="2.500"/></svg></button>
 <main id="stage">
   <div id="phones" aria-hidden="true"><div class="phone other clear"></div><div class="phone clear"></div></div>
-  <div id="card" hidden><div id="picture"></div><div id="label"></div><div id="size"></div></div>
+  <div id="deck" hidden></div>
   <div id="ring" class="clear" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden>
     <svg viewBox="0 0 160 160"><circle class="track" cx="80" cy="80" r="68"/><circle id="arc" cx="80" cy="80" r="68" pathLength="100" stroke-dasharray="100 200" stroke-dashoffset="100"/></svg>
     <svg id="tick" viewBox="0 0 160 160"><path pathLength="100" d="M50 81 71 102 110 58"/></svg>
